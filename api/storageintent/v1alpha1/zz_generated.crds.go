@@ -307,7 +307,8 @@ func crd_gpustack_api_storageintent_v1alpha1_NFSReachabilityObservation() *v1.Cu
 									Type: "object",
 								},
 								"spec": {
-									Type: "object",
+									Description: "Unknown fields must survive pruning for strict admission rejection.",
+									Type:        "object",
 									Required: []string{
 										"contractVersion",
 										"probeRef",
@@ -363,6 +364,7 @@ func crd_gpustack_api_storageintent_v1alpha1_NFSReachabilityObservation() *v1.Cu
 													MinLength: ptr.To[int64](1),
 												},
 											},
+											XPreserveUnknownFields: ptr.To[bool](true),
 										},
 										"observedAt": {
 											Description: "ObservedAt must fall in the same bucket, within the 30-second future skew.",
@@ -400,6 +402,7 @@ func crd_gpustack_api_storageintent_v1alpha1_NFSReachabilityObservation() *v1.Cu
 													Minimum: ptr.To[float64](1),
 												},
 											},
+											XPreserveUnknownFields: ptr.To[bool](true),
 										},
 										"probeRef": {
 											Type: "object",
@@ -423,10 +426,13 @@ func crd_gpustack_api_storageintent_v1alpha1_NFSReachabilityObservation() *v1.Cu
 													MinLength: ptr.To[int64](1),
 												},
 											},
+											XPreserveUnknownFields: ptr.To[bool](true),
 										},
 									},
+									XPreserveUnknownFields: ptr.To[bool](true),
 								},
 							},
+							XPreserveUnknownFields: ptr.To[bool](true),
 						},
 					},
 				},

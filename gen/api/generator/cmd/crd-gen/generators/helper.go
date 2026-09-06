@@ -207,6 +207,12 @@ func reflectType(p *types.Package, t *types.Type) *CRDTypeDefinition {
 
 	if props := schemeType(logger, nil, t, 0); props != nil {
 		props.Description = strings.Join(tm["comment"], "\n")
+		// KRIXVON-CUSTOM: opt-in root preservation lets a raw validating webhook
+		// reject unknown root fields instead of losing them to API-server pruning.
+		// Nested known object properties require their own field marker as usual.
+		if _, preserve := tm["preserveUnknownFields"]; preserve {
+			props.XPreserveUnknownFields = ptr.To(true)
+		}
 		crd.Spec.Versions[0].Schema.OpenAPIV3Schema = props
 	}
 
@@ -1109,6 +1115,11 @@ func collectMarkers(comments []string, into map[string][]string) {
 			}
 		case strings.HasPrefix(line, validationMarker):
 			if v := line[len(validationMarker):]; v != "" {
+				// KRIXVON-CUSTOM: ParseMarker requires '='; honor the documented
+				// bare preservation flag without changing the shared parser.
+				if v == "preserveUnknownFields" {
+					v += "=true"
+				}
 				if strings.HasPrefix(v, "cel[") {
 					into["cel"] = append(into["cel"], v)
 					continue

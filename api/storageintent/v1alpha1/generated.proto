@@ -219,10 +219,13 @@ message NFSProbeTarget {
 // +genclient
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 // +k8s:crd-gen:resource:scope="Namespaced"
+// +k8s:crd-gen:preserveUnknownFields
 message NFSReachabilityObservation {
   optional .k8s.io.apimachinery.pkg.apis.meta.v1.ObjectMeta metadata = 1;
 
   // +required
+  // Unknown fields must survive pruning for strict admission rejection.
+  // +k8s:validation:preserveUnknownFields
   optional NFSReachabilityObservationSpec spec = 2;
 }
 
@@ -242,9 +245,11 @@ message NFSReachabilityObservationSpec {
   optional int32 contractVersion = 1;
 
   // +required
+  // +k8s:validation:preserveUnknownFields
   optional NFSProbeReference probeRef = 2;
 
   // +required
+  // +k8s:validation:preserveUnknownFields
   optional NFSPolicyReference policyRef = 3;
 
   // +required
@@ -256,6 +261,7 @@ message NFSReachabilityObservationSpec {
   optional string endpointFingerprint = 5;
 
   // +required
+  // +k8s:validation:preserveUnknownFields
   optional NFSObservedNode node = 6;
 
   // IntervalStartedAt retains its original wire spelling for deterministic naming.

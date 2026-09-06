@@ -17,7 +17,8 @@ import (
 type NFSReachabilityObservationApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:",inline"`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`
-	Spec                             *NFSReachabilityObservationSpecApplyConfiguration `json:"spec,omitempty"`
+	// Unknown fields must survive pruning for strict admission rejection.
+	Spec *NFSReachabilityObservationSpecApplyConfiguration `json:"spec,omitempty"`
 }
 
 // NFSReachabilityObservation constructs a declarative configuration of the NFSReachabilityObservation type for use with

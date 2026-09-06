@@ -1,5 +1,10 @@
 # Issue 431 storage API candidate
 
+Historical checkpoint: this report and `storage-api-431-generated.sha256`
+describe commit `27d23f71663b2cfd465f75d68c45e58c9e98652b`. The subsequent
+Observation admission/schema candidate and its new 49-file hash manifest are
+documented in [storage-observation-admission-431.md](storage-observation-admission-431.md).
+
 This is a local, default-dark API/schema/generated-client candidate, not an
 installed Operator or completion of all OpenSpec task 1.3. No remote fork, push,
 workflow, image publication, credential, cluster write, or gate enablement was

@@ -98,10 +98,13 @@ type NFSProbeTarget struct {
 // +genclient
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 // +k8s:crd-gen:resource:scope="Namespaced"
+// +k8s:crd-gen:preserveUnknownFields
 type NFSReachabilityObservation struct {
 	meta.TypeMeta   `json:",inline"`
 	meta.ObjectMeta `json:"metadata,omitempty" protobuf:"bytes,1,opt,name=metadata"`
 	// +required
+	// Unknown fields must survive pruning for strict admission rejection.
+	// +k8s:validation:preserveUnknownFields
 	Spec NFSReachabilityObservationSpec `json:"spec" protobuf:"bytes,2,opt,name=spec"`
 }
 
@@ -120,8 +123,10 @@ type NFSReachabilityObservationSpec struct {
 	// +k8s:validation:enum=[1]
 	ContractVersion int32 `json:"contractVersion" protobuf:"varint,1,opt,name=contractVersion"`
 	// +required
+	// +k8s:validation:preserveUnknownFields
 	ProbeRef NFSProbeReference `json:"probeRef" protobuf:"bytes,2,opt,name=probeRef"`
 	// +required
+	// +k8s:validation:preserveUnknownFields
 	PolicyRef NFSPolicyReference `json:"policyRef" protobuf:"bytes,3,opt,name=policyRef"`
 	// +required
 	// +k8s:validation:minLength=1
@@ -130,6 +135,7 @@ type NFSReachabilityObservationSpec struct {
 	// +k8s:validation:minLength=1
 	EndpointFingerprint string `json:"endpointFingerprint" protobuf:"bytes,5,opt,name=endpointFingerprint"`
 	// +required
+	// +k8s:validation:preserveUnknownFields
 	Node NFSObservedNode `json:"node" protobuf:"bytes,6,opt,name=node"`
 	// IntervalStartedAt retains its original wire spelling for deterministic naming.
 	// Admission also checks the current/prior-nine creation window.

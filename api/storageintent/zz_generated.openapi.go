@@ -833,8 +833,9 @@ func schema_gpustack_api_storageintent_v1alpha1_NFSReachabilityObservation(ref c
 					},
 					"spec": {
 						SchemaProps: spec.SchemaProps{
-							Default: map[string]interface{}{},
-							Ref:     ref(v1alpha1.NFSReachabilityObservationSpec{}.OpenAPIModelName()),
+							Description: "Unknown fields must survive pruning for strict admission rejection.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1alpha1.NFSReachabilityObservationSpec{}.OpenAPIModelName()),
 						},
 					},
 				},
