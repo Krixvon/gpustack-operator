@@ -92,57 +92,9 @@ func (r *InstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, nil
 	}
 
-	// Clean up if the Instance is marked as deleted.
-	if inst.DeletionTimestamp != nil {
-		if systemmeta.Unlock(inst) {
-			logger.V(3).Info("skip deleted instance")
-			return ctrl.Result{}, nil
-		}
-
-		// Ensure the backing Pod is deleted before unlocking and let other controllers or users to clean up the Instance.
-		pod := new(core.Pod)
-		err = r.Client.Get(ctx, ctrlcli.ObjectKeyFromObject(inst), pod,
-			ctrlclix.WithoutQuorum)
-		if err != nil {
-			if !kerrors.IsNotFound(err) {
-				logger.Error(err, "fetch pod")
-				return ctrl.Result{}, err
-			}
-			pod = nil
-		}
-
-		if pod == nil {
-			err = r.Client.Update(ctx, inst)
-			if err != nil {
-				logger.Error(err, "unlock instance")
-			}
-			return ctrl.Result{}, err
-		}
-
-		if inst.Status.Phase != InstancePhaseDeleting {
-			logger.Info("instance deleting")
-
-			inst.Status.Phase = InstancePhaseDeleting
-			err = r.Client.Status().Update(ctx, inst)
-			if err != nil {
-				logger.Error(err, "update instance status to deleting")
-				return ctrl.Result{}, ctrlcli.IgnoreNotFound(err)
-			}
-		}
-
-		if pod.DeletionTimestamp == nil {
-			err = r.Client.Delete(ctx, pod,
-				ctrlclix.Terminated)
-			if err != nil {
-				if !kerrors.IsNotFound(err) {
-					logger.Error(err, "delete pod")
-					return ctrl.Result{}, err
-				}
-			}
-		}
-
-		logger.V(3).Info("pod deletion in progress; requeue in 2s")
-		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+	// Destructive reconciliation is UID-bound even when placement is disabled.
+	if inst.DeletionTimestamp != nil || ptr.Deref(inst.Spec.Stop, false) {
+		return r.reconcileTerminating(ctx, inst)
 	}
 
 	// Lock.
@@ -164,56 +116,6 @@ func (r *InstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			return ctrl.Result{}, err
 		}
 		pod = nil
-	}
-
-	// If the Instance is marked as stopped,
-	// ensure the backing Pod is deleted and update the Instance status to "Stopped".
-	if ptr.Deref(inst.Spec.Stop, false) {
-		// Pod already deleted, mark the Instance as stopped.
-		if pod == nil {
-			if inst.Status.Phase == InstancePhaseStopped {
-				logger.V(3).Info("instance already stopped")
-				return ctrl.Result{}, nil
-			}
-
-			inst.Status = workercore.InstanceStatus{
-				Phase: InstancePhaseStopped,
-			}
-			err = r.Client.Status().Update(ctx, inst)
-			if err != nil {
-				logger.Error(err, "update instance status to stopped")
-				return ctrl.Result{}, err
-			}
-			logger.Info("instance stopped")
-			return ctrl.Result{}, nil
-		}
-
-		// If instance is not marked as stopping,
-		// mark it as stopping first to avoid racing with other controllers or users to update the instance status.
-		if inst.Status.Phase != InstancePhaseStopping {
-			inst.Status.Phase = InstancePhaseStopping
-			err = r.Client.Status().Update(ctx, inst)
-			if err != nil {
-				logger.Error(err, "update instance status to stopping")
-				return ctrl.Result{}, ctrlcli.IgnoreNotFound(err)
-			}
-		}
-
-		// Pod still exists, delete it.
-		if pod.DeletionTimestamp == nil {
-			err = r.Client.Delete(ctx, pod,
-				ctrlclix.Terminated)
-			if err != nil {
-				if !kerrors.IsNotFound(err) {
-					logger.Error(err, "delete pod")
-					return ctrl.Result{}, err
-				}
-			}
-		}
-
-		// Pod deletion in progress, requeue and wait for it to be deleted.
-		logger.V(2).Info("pod deletion in progress; requeue in 2s")
-		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
 	}
 
 	// Create the Pod if not exists.
@@ -410,6 +312,153 @@ func (r *InstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		logger.V(3).Info("updated instance status")
 	}
 	return ctrl.Result{}, nil
+}
+
+// reconcileTerminating never treats an unrelated same-name Pod as our workload.
+// API absence is only controller cleanup evidence, not node unmount confirmation.
+func (r *InstanceReconciler) reconcileTerminating(ctx context.Context, observed *workercore.Instance) (ctrl.Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	inst, err := r.freshTerminationInstance(ctx, observed)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if inst.DeletionTimestamp == nil && !systemmeta.IsLocked(inst) {
+		systemmeta.Lock(inst)
+		return ctrl.Result{RequeueAfter: 2 * time.Second}, r.Client.Update(ctx, inst)
+	}
+	pods, err := r.terminationPods(ctx, inst)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	// Validate intent again after inventory, before any Pod write or completion.
+	if _, err = r.freshTerminationInstance(ctx, inst); err != nil {
+		return ctrl.Result{}, err
+	}
+	if len(pods) > 0 {
+		phase := InstancePhaseStopping
+		if inst.DeletionTimestamp != nil {
+			phase = InstancePhaseDeleting
+		}
+		if inst.Status.Phase != phase {
+			inst.Status.Phase = phase
+			if err = r.Client.Status().Update(ctx, inst); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+		for i := range pods {
+			pod := &pods[i]
+			if pod.DeletionTimestamp != nil {
+				continue
+			}
+			if _, err = r.freshTerminationInstance(ctx, inst); err != nil {
+				return ctrl.Result{}, err
+			}
+			// Normal Pod grace period: never force deletion or remove finalizers.
+			err = r.Client.Delete(ctx, pod, &ctrlcli.DeleteOptions{
+				Preconditions: &meta.Preconditions{UID: &pod.UID, ResourceVersion: &pod.ResourceVersion},
+			})
+			if err != nil && !kerrors.IsNotFound(err) {
+				return ctrl.Result{}, err
+			}
+		}
+		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+	}
+	// A second complete direct inventory guards completion against late creates.
+	pods, err = r.terminationPods(ctx, inst)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if len(pods) != 0 {
+		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+	}
+	if _, err = r.freshTerminationInstance(ctx, inst); err != nil {
+		return ctrl.Result{}, err
+	}
+	if inst.DeletionTimestamp != nil {
+		if systemmeta.Unlock(inst) {
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, r.Client.Update(ctx, inst)
+	}
+	if inst.Status.Phase == InstancePhaseStopped {
+		return ctrl.Result{}, nil
+	}
+	inst.Status = workercore.InstanceStatus{Phase: InstancePhaseStopped}
+	return ctrl.Result{}, r.Client.Status().Update(ctx, inst)
+}
+
+func (r *InstanceReconciler) freshTerminationInstance(ctx context.Context, observed *workercore.Instance) (*workercore.Instance, error) {
+	if r.APIReader == nil || observed.UID == "" || observed.ResourceVersion == "" || ctx.Err() != nil {
+		return nil, fmt.Errorf("termination identity unavailable")
+	}
+	fresh := &workercore.Instance{}
+	if err := r.APIReader.Get(ctx, ctrlcli.ObjectKeyFromObject(observed), fresh); err != nil {
+		return nil, err
+	}
+	if fresh.UID != observed.UID || fresh.ResourceVersion != observed.ResourceVersion ||
+		(fresh.DeletionTimestamp == nil && !ptr.Deref(fresh.Spec.Stop, false)) {
+		return nil, fmt.Errorf("termination identity or intent changed")
+	}
+	return fresh, nil
+}
+
+func (r *InstanceReconciler) terminationPods(ctx context.Context, inst *workercore.Instance) ([]core.Pod, error) {
+	var owned []core.Pod
+	continuation, version := "", ""
+	seen := map[string]bool{}
+	for {
+		page := &core.PodList{}
+		if err := r.APIReader.List(ctx, page, ctrlcli.InNamespace(inst.Namespace), ctrlcli.Limit(500), ctrlcli.Continue(continuation)); err != nil {
+			return nil, err
+		}
+		if page.ResourceVersion == "" || (version != "" && page.ResourceVersion != version) {
+			return nil, fmt.Errorf("termination Pod inventory changed")
+		}
+		version = page.ResourceVersion
+		for i := range page.Items {
+			pod := &page.Items[i]
+			matches, err := terminationPodOwned(inst, pod)
+			if err != nil {
+				return nil, err
+			}
+			if matches {
+				owned = append(owned, *pod)
+			}
+		}
+		continuation = page.Continue
+		if continuation == "" {
+			return owned, nil
+		}
+		if seen[continuation] {
+			return nil, fmt.Errorf("termination Pod inventory continuation repeated")
+		}
+		seen[continuation] = true
+	}
+}
+
+func terminationPodOwned(inst *workercore.Instance, pod *core.Pod) (bool, error) {
+	if pod.Namespace != inst.Namespace {
+		return false, fmt.Errorf("termination Pod namespace mismatch")
+	}
+	controller, matchingUID := meta.GetControllerOf(pod), false
+	controllers := 0
+	for _, owner := range pod.OwnerReferences {
+		matchingUID = matchingUID || owner.UID == inst.UID
+		if ptr.Deref(owner.Controller, false) {
+			controllers++
+		}
+	}
+	owned := controller != nil && controllers == 1 && controller.UID == inst.UID &&
+		controller.Name == inst.Name && controller.Kind == "Instance" &&
+		controller.APIVersion == workercore.GroupVersion.String()
+	if !owned && (matchingUID || pod.Name == inst.Name) {
+		return false, fmt.Errorf("termination Pod owner conflict")
+	}
+	if owned && (pod.UID == "" || pod.ResourceVersion == "") {
+		return false, fmt.Errorf("termination Pod identity unavailable")
+	}
+	return owned, nil
 }
 
 func (r *InstanceReconciler) convertPodFromInstance(
