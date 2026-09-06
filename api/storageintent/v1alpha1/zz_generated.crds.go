@@ -132,6 +132,7 @@ func crd_gpustack_api_storageintent_v1alpha1_NFSPlacementSnapshot() *v1.CustomRe
 															MinLength: ptr.To[int64](1),
 														},
 													},
+													XPreserveUnknownFields: ptr.To[bool](true),
 												},
 											},
 											Nullable:  true,
@@ -190,6 +191,7 @@ func crd_gpustack_api_storageintent_v1alpha1_NFSPlacementSnapshot() *v1.CustomRe
 													MinLength: ptr.To[int64](1),
 												},
 											},
+											XPreserveUnknownFields: ptr.To[bool](true),
 										},
 										"policyRef": {
 											Type: "object",
@@ -208,6 +210,7 @@ func crd_gpustack_api_storageintent_v1alpha1_NFSPlacementSnapshot() *v1.CustomRe
 													Minimum: ptr.To[float64](1),
 												},
 											},
+											XPreserveUnknownFields: ptr.To[bool](true),
 										},
 										"probeRef": {
 											Type: "object",
@@ -231,6 +234,7 @@ func crd_gpustack_api_storageintent_v1alpha1_NFSPlacementSnapshot() *v1.CustomRe
 													MinLength: ptr.To[int64](1),
 												},
 											},
+											XPreserveUnknownFields: ptr.To[bool](true),
 										},
 										"publicationGeneration": {
 											Type:    "integer",
@@ -242,6 +246,7 @@ func crd_gpustack_api_storageintent_v1alpha1_NFSPlacementSnapshot() *v1.CustomRe
 											MinLength: ptr.To[int64](1),
 										},
 									},
+									XPreserveUnknownFields: ptr.To[bool](true),
 									XValidations: []v1.ValidationRule{
 										{
 											Rule:    "self.phase == 'Pending' ? (has(self.candidatePlacementRevision) && has(self.candidateDigest) && !has(self.podBinding) && !has(self.policyRef) && !has(self.probeRef) && !has(self.endpointFingerprint) && !has(self.eligibleNodes)) : (self.phase == 'Active' ? (!has(self.candidatePlacementRevision) && !has(self.candidateDigest) && has(self.podBinding) && has(self.policyRef) && has(self.probeRef) && has(self.endpointFingerprint) && has(self.eligibleNodes)) : (!has(self.candidatePlacementRevision) && !has(self.candidateDigest) && !has(self.podBinding) && !has(self.policyRef) && !has(self.probeRef) && !has(self.endpointFingerprint) && !has(self.eligibleNodes)))",
@@ -258,6 +263,7 @@ func crd_gpustack_api_storageintent_v1alpha1_NFSPlacementSnapshot() *v1.CustomRe
 									},
 								},
 							},
+							XPreserveUnknownFields: ptr.To[bool](true),
 						},
 					},
 				},

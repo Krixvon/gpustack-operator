@@ -64,7 +64,9 @@ func TestGeneratedPruningPreservesUnknownsForAdmissionDenial(t *testing.T) {
 			}
 		})
 	}
-	for _, kind := range []string{"NFSReachabilityProbe", "NFSPlacementSnapshot"} {
+	// Snapshot now independently opts into strict admission preservation; the
+	// Probe remains outside both preservation changes.
+	for _, kind := range []string{"NFSReachabilityProbe"} {
 		crd := storage.GetCustomResourceDefinitions()[kind]
 		if crd.Spec.Versions[0].Schema.OpenAPIV3Schema.XPreserveUnknownFields != nil {
 			t.Fatalf("root preservation leaked to %s", kind)

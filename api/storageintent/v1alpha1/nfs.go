@@ -182,10 +182,12 @@ type NFSObservedNode struct {
 // +genclient
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 // +k8s:crd-gen:resource:scope="Namespaced"
+// +k8s:crd-gen:preserveUnknownFields
 type NFSPlacementSnapshot struct {
 	meta.TypeMeta   `json:",inline"`
 	meta.ObjectMeta `json:"metadata,omitempty" protobuf:"bytes,1,opt,name=metadata"`
 	// +required
+	// +k8s:validation:preserveUnknownFields
 	// +k8s:validation:cel[0]:rule> self.phase == 'Pending' ? (has(self.candidatePlacementRevision) && has(self.candidateDigest) && !has(self.podBinding) && !has(self.policyRef) && !has(self.probeRef) && !has(self.endpointFingerprint) && !has(self.eligibleNodes)) : (self.phase == 'Active' ? (!has(self.candidatePlacementRevision) && !has(self.candidateDigest) && has(self.podBinding) && has(self.policyRef) && has(self.probeRef) && has(self.endpointFingerprint) && has(self.eligibleNodes)) : (!has(self.candidatePlacementRevision) && !has(self.candidateDigest) && !has(self.podBinding) && !has(self.policyRef) && !has(self.probeRef) && !has(self.endpointFingerprint) && !has(self.eligibleNodes)))
 	// +k8s:validation:cel[0]:message="fields must match the Pending, Active, or Terminal envelope"
 	// +k8s:validation:cel[1]:rule> self.phase != 'Pending' || self.candidatePlacementRevision == self.placementRevision + 1
@@ -235,12 +237,15 @@ type NFSPlacementSnapshotSpec struct {
 	CandidateDigest *string `json:"candidateDigest,omitempty" protobuf:"bytes,8,opt,name=candidateDigest"`
 	// +optional
 	// +nullable=false
+	// +k8s:validation:preserveUnknownFields
 	PodBinding *NFSPodBinding `json:"podBinding,omitempty" protobuf:"bytes,9,opt,name=podBinding"`
 	// +optional
 	// +nullable=false
+	// +k8s:validation:preserveUnknownFields
 	PolicyRef *NFSPolicyReference `json:"policyRef,omitempty" protobuf:"bytes,10,opt,name=policyRef"`
 	// +optional
 	// +nullable=false
+	// +k8s:validation:preserveUnknownFields
 	ProbeRef *NFSProbeReference `json:"probeRef,omitempty" protobuf:"bytes,11,opt,name=probeRef"`
 	// +optional
 	// +nullable=false
@@ -250,6 +255,7 @@ type NFSPlacementSnapshotSpec struct {
 	// +optional
 	// +listType=atomic
 	// +k8s:validation:minItems=1
+	// +k8s:validation:preserveUnknownItemFields
 	EligibleNodes []NFSEligibleNode `json:"eligibleNodes,omitempty" protobuf:"bytes,13,rep,name=eligibleNodes"`
 }
 

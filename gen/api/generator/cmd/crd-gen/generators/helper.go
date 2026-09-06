@@ -719,6 +719,14 @@ func schemeType(logger klog.Logger, visited map[*types.Type]struct{}, t *types.T
 							} else {
 								subProps.XPreserveUnknownFields = ptr.To(true)
 							}
+						case "preserveUnknownItemFields":
+							// KRIXVON-CUSTOM: opt-in object-item preservation permits
+							// strict admission to reject extras inside atomic arrays.
+							if !isSlice(mem.Type) || subProps.Items == nil || subProps.Items.Schema == nil || subProps.Items.Schema.Type != "object" {
+								logger.Error(nil, "unsupported preserveUnknownItemFields, must be a slice of objects")
+							} else {
+								subProps.Items.Schema.XPreserveUnknownFields = ptr.To(true)
+							}
 						case "embeddedResource":
 							if !isStruct(mem.Type) {
 								logger.Error(nil, "unsupported embeddedResource, must type with struct")
@@ -1117,7 +1125,7 @@ func collectMarkers(comments []string, into map[string][]string) {
 			if v := line[len(validationMarker):]; v != "" {
 				// KRIXVON-CUSTOM: ParseMarker requires '='; honor the documented
 				// bare preservation flag without changing the shared parser.
-				if v == "preserveUnknownFields" {
+				if v == "preserveUnknownFields" || v == "preserveUnknownItemFields" {
 					v += "=true"
 				}
 				if strings.HasPrefix(v, "cel[") {
