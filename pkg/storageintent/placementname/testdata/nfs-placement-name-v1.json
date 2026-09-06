@@ -1,0 +1,22 @@
+{
+  "contractVersion": 1,
+  "domain": "storage.gpustack.ai/NFSPlacement/v1\u0000",
+  "encoding": "UTF-8 JSON array [instancePublicID], no whitespace, ASCII escaping, slash escaping, or Unicode normalization; JSON quote/backslash escaping retained",
+  "name": "nfsplace- plus lowercase unpadded RFC4648 base32 of full SHA256(domain UTF-8 bytes + canonical JSON UTF-8 bytes)",
+  "resources": ["storage.gpustack.ai/v1alpha1/NFSPlacementSnapshot", "coordination.k8s.io/v1/Lease"],
+  "namespace": "configured release namespace; excluded from digest",
+  "vectors": [
+    {
+      "instancePublicID": "gpi_0123456789abcdef0123456789abcdef",
+      "canonicalJSON": "[\"gpi_0123456789abcdef0123456789abcdef\"]",
+      "digestHex": "f80d67d6a010db3ca4fbf28314e8f7d433651ed3563a2909fcb899cf7df4b47e",
+      "carrierName": "nfsplace-7agwpvvacdntzjh36kbrj2hx2qzwkhwtky5cscp4xcm467puwr7a"
+    },
+    {
+      "instancePublicID": "实例-α\"\\",
+      "canonicalJSON": "[\"实例-α\\\"\\\\\"]",
+      "digestHex": "3b9f59a925fd8eda92a38847e58e6f856bce7aa2adf06d53284ca08dc2f3c3ce",
+      "carrierName": "nfsplace-hopvtkjf7whnvevdrbd6ldtpqvv446vcvxyg2uzijsqi3qxtypha"
+    }
+  ]
+}
