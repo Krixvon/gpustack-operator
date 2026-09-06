@@ -1,0 +1,35 @@
+{
+  "contract_version": 1,
+  "domain": "storage.gpustack.ai/NFSReachabilityObservation/v1",
+  "domain_terminator_hex": "00",
+  "tuple": [
+    "probeUID",
+    "positiveGeneration",
+    "nodePublicID",
+    "canonicalInterval"
+  ],
+  "encoding": "UTF-8 JSON array; no whitespace; no Unicode normalization or ASCII escaping; slash unescaped; JSON quote/backslash escaping; generation decimal integer",
+  "name": "nfsobs- + lowercase unpadded RFC4648 base32 of complete SHA256",
+  "cases": [
+    {
+      "input": [
+        "probe-uid-a",
+        2,
+        "node-public-a",
+        "2026-09-06T12:00:00Z"
+      ],
+      "sha256": "53f99ec1c5d53e9c938dc1a5ae8ce7108ab4933af6c36f60cd0fda8e4195ad3a",
+      "name": "nfsobs-kp4z5qof2u7jze4nygs25dhhccfljez263bw6ygnb7ni4qmvvu5a"
+    },
+    {
+      "input": [
+        "探針-\"\\",
+        17,
+        "節點-α",
+        "2026-09-06T12:00:00Z"
+      ],
+      "sha256": "fb24a8f85368fa5419f7391d9775dd26f455367eaa73a5fb2c2e7a86e6b2cbdc",
+      "name": "nfsobs-7mskr6ctnd5figpxheozo5o5e32fknt6vjz2l6zmfz5inzvszpoa"
+    }
+  ]
+}

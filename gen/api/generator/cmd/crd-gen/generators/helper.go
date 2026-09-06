@@ -344,7 +344,7 @@ var (
 	knownMapTypes  = sets.New("atomic", "granular")
 	knownFormats   = sets.New("bsonobjectid", "uri", "email", "hostname", "ipv4", "ipv6",
 		"cidr", "mac", "uuid", "uuid3", "uuid4", "uuid5", "isbn", "isbn10", "isbn13", "creditcard",
-		"ssn", "hexcolor", "rgbcolor", "byte", "password", "date", "duration", "datetime")
+		"ssn", "hexcolor", "rgbcolor", "byte", "password", "date", "duration", "datetime", "date-time")
 	knownCelErrorReasons = sets.New(
 		apiext.FieldValueRequired,
 		apiext.FieldValueDuplicate,

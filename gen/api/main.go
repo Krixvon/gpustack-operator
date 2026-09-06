@@ -43,6 +43,7 @@ func generate() error {
 		*/
 		APIs: []string{
 			"gpustack.ai/gpustack/api/worker/v1alpha1",
+			"gpustack.ai/gpustack/api/storageintent/v1alpha1",
 		},
 		/*
 			Specify the package paths of the Extension APIs.

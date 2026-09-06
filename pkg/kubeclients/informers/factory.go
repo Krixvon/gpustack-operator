@@ -36,6 +36,7 @@ import (
 	resource "gpustack.ai/gpustack/pkg/kubeclients/informers/resource"
 	scheduling "gpustack.ai/gpustack/pkg/kubeclients/informers/scheduling"
 	storage "gpustack.ai/gpustack/pkg/kubeclients/informers/storage"
+	storageintent "gpustack.ai/gpustack/pkg/kubeclients/informers/storageintent"
 	storagemigration "gpustack.ai/gpustack/pkg/kubeclients/informers/storagemigration"
 	worker "gpustack.ai/gpustack/pkg/kubeclients/informers/worker"
 	kubernetes "gpustack.ai/gpustack/pkg/kubeclients/kubernetes"
@@ -291,6 +292,7 @@ type SharedInformerFactory interface {
 	Resource() resource.Interface
 	Scheduling() scheduling.Interface
 	Storage() storage.Interface
+	StorageIntent() storageintent.Interface
 	Storagemigration() storagemigration.Interface
 	Worker() worker.Interface
 }
@@ -385,6 +387,10 @@ func (f *sharedInformerFactory) Scheduling() scheduling.Interface {
 
 func (f *sharedInformerFactory) Storage() storage.Interface {
 	return storage.New(f, f.namespace, f.tweakListOptions)
+}
+
+func (f *sharedInformerFactory) StorageIntent() storageintent.Interface {
+	return storageintent.New(f, f.namespace, f.tweakListOptions)
 }
 
 func (f *sharedInformerFactory) Storagemigration() storagemigration.Interface {
