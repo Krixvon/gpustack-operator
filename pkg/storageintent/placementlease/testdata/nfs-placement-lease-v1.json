@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "requestResourceVersion": "0042",
+      "requestAnnotations": {
+        "storage.gpustack.ai/fence-epoch": "9",
+        "storage.gpustack.ai/target-publication-generation": "3",
+        "storage.gpustack.ai/drain-request-id": "request-opaque"
+      },
+      "acknowledgement": "{\"backendHolderIdentity\":\"backend-publisher/nfi_fixture\",\"fenceEpoch\":9,\"leaseUID\":\"lease-uid\",\"operatorPodUID\":\"leader-pod-uid\",\"requestID\":\"request-opaque\",\"requestResourceVersion\":\"0042\",\"targetPublicationGeneration\":3}"
+    },
+    {
+      "requestResourceVersion": "opaque:β/0007",
+      "requestAnnotations": {
+        "storage.gpustack.ai/fence-epoch": "9223372036854775807",
+        "storage.gpustack.ai/target-publication-generation": "4",
+        "storage.gpustack.ai/drain-request-id": "請求-β"
+      },
+      "acknowledgement": "{\"backendHolderIdentity\":\"backend-publisher/nfi_fixture\",\"fenceEpoch\":9223372036854775807,\"leaseUID\":\"lease-uid\",\"operatorPodUID\":\"leader-pod-uid\",\"requestID\":\"請求-β\",\"requestResourceVersion\":\"opaque:β/0007\",\"targetPublicationGeneration\":4}"
+    }
+  ]
+}

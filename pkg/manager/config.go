@@ -40,6 +40,9 @@ type Config struct {
 	// Internal assigned fields.
 	// Override these fields before call Apply.
 	WebhookServer webserver.Server
+	// KRIXVON-CUSTOM: opt-in storage leader identity; nil preserves upstream.
+	// Supplied only by trusted runtime Downward API injection, never an API body.
+	PodUIDLeaderIdentity *PodUIDLeaderIdentity
 }
 
 func (c *Config) Apply(ctx context.Context) (*Manager, error) {
@@ -110,6 +113,13 @@ func (c *Config) Apply(ctx context.Context) (*Manager, error) {
 		HealthProbeBindAddress: "0",
 		// Disable default profiling service.
 		PprofBindAddress: "0",
+	}
+	if c.PodUIDLeaderIdentity != nil {
+		lock, err := c.podUIDLeaderLock(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("configure Pod-bound leader election: %w", err)
+		}
+		ctrlMgrOpts.LeaderElectionResourceLockInterface = lock
 	}
 
 	// Create controller manager and wrap it.
