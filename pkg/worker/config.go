@@ -40,9 +40,14 @@ type Config struct {
 	Admit              *genericoptions.AdmissionOptions
 	KubeNativeClient   kclientset.Interface
 	KubeNativeInformer kinformers.SharedInformerFactory
+	StoragePlacement   *StoragePlacementConfig
 }
 
 func (c *Config) Apply(ctx context.Context) (*Worker, error) {
+	storagePlacement, err := newStoragePlacementRuntime(c.StoragePlacement, c.ManagerConfig)
+	if err != nil {
+		return nil, err
+	}
 	mgr, err := c.ManagerConfig.Apply(ctx)
 	if err != nil {
 		return nil, err
@@ -184,10 +189,11 @@ func (c *Config) Apply(ctx context.Context) (*Worker, error) {
 	klog.Infof("routing port: %d, CA bundle:\n %s", routingPort, string(routingCaBundle))
 
 	return &Worker{
-		RoutingPort:     routingPort,
-		RoutingCaBundle: routingCaBundle,
-		Manufacturers:   c.Manufacturers,
-		Manager:         mgr,
-		APIServer:       apiSrv,
+		RoutingPort:      routingPort,
+		RoutingCaBundle:  routingCaBundle,
+		Manufacturers:    c.Manufacturers,
+		Manager:          mgr,
+		APIServer:        apiSrv,
+		storagePlacement: storagePlacement,
 	}, nil
 }

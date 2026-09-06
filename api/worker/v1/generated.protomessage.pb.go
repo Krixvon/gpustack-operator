@@ -54,6 +54,10 @@ func (*InstanceSSHPublicKeyList) ProtoMessage() {}
 
 func (*InstanceSSHPublicKeySpec) ProtoMessage() {}
 
+func (*InstanceSpec) ProtoMessage() {}
+
+func (*InstanceStoragePlacement) ProtoMessage() {}
+
 func (*InstanceType) ProtoMessage() {}
 
 func (*InstanceTypeAccelerator) ProtoMessage() {}

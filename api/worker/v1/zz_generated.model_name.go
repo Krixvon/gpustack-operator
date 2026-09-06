@@ -116,6 +116,16 @@ func (in InstanceSSHPublicKeySpec) OpenAPIModelName() string {
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
+func (in InstanceSpec) OpenAPIModelName() string {
+	return "ai.gpustack.worker.v1.InstanceSpec"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in InstanceStoragePlacement) OpenAPIModelName() string {
+	return "ai.gpustack.worker.v1.InstanceStoragePlacement"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in InstanceType) OpenAPIModelName() string {
 	return "ai.gpustack.worker.v1.InstanceType"
 }

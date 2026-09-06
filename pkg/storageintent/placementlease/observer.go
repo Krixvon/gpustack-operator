@@ -20,6 +20,7 @@ type fenceObservation struct {
 	absent        bool
 	previousStart time.Time
 	session       *publisherSession
+	operator      *operatorObservation
 }
 
 // DirectFenceObserver proves commit-to-commit bounds using only most-current
@@ -75,6 +76,7 @@ func (o *DirectFenceObserver) Observe(ctx context.Context, id string) error {
 	if previous != nil && l.UID == previous.UID && l.ResourceVersion == previous.ResourceVersion {
 		if !sameObject(l, previous) {
 			state.session = nil
+			state.operator = nil
 			return errUnavailable
 		}
 		return nil
@@ -82,16 +84,37 @@ func (o *DirectFenceObserver) Observe(ctx context.Context, id string) error {
 	// Request commit occurs strictly after the previous most-current GET was
 	// linearized. Its send time is therefore a conservative earlier bound.
 	if newObservedRequest(id, state, l) && end.Sub(priorStart) <= 8*time.Second {
+		state.operator = nil
 		state.session = &publisherSession{
 			request: l.DeepCopy(), current: l.DeepCopy(), started: priorStart, renewed: priorStart,
 			wall: priorStart.UTC(),
 		}
 		return nil
 	}
+	if state.operator != nil {
+		current := state.operator
+		x := l.DeepCopy()
+		x.ResourceVersion = previous.ResourceVersion
+		x.Spec.RenewTime = previous.Spec.RenewTime
+		if end.Sub(current.renewed) >= 30*time.Second || !sameObject(previous, current.current) ||
+			l.Spec.RenewTime == nil || previous.Spec.RenewTime == nil || !l.Spec.RenewTime.After(previous.Spec.RenewTime.Time) ||
+			!sameObject(x, previous) {
+			state.operator = nil
+			return errUnavailable
+		}
+		current.current = l.DeepCopy()
+		current.renewed = priorStart
+		return nil
+	}
 	s := state.session
 	if s == nil || previous == nil || l.UID != previous.UID || !sameObject(previous, s.current) || end.Sub(s.renewed) >= 30*time.Second {
 		state.session = nil
 		return errUnavailable
+	}
+	if !s.acknowledged.IsZero() && exactHandoff(previous, l, s.ack.OperatorPodUID) {
+		state.operator = &operatorObservation{current: l.DeepCopy(), renewed: priorStart, generation: s.ack.TargetPublicationGeneration}
+		state.session = nil
+		return nil
 	}
 	if s.acknowledged.IsZero() {
 		a, decodeErr := DecodeAcknowledgement(l.Annotations[AckKey])

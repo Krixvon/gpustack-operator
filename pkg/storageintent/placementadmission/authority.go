@@ -10,8 +10,27 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	storage "gpustack.ai/gpustack/api/storageintent/v1alpha1"
+	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes"
 	"gpustack.ai/gpustack/pkg/storageintent/placementname"
 )
+
+// ValidateActiveReadback reuses the admission contract for actual read paths.
+// No candidate shape is authority: Backend current proof and direct Probe/Node
+// identity are mandatory. It does not validate a publisher or operator Lease.
+func ValidateActiveReadback(ctx context.Context,
+	clients kubernetes.Interface,
+	state PublicationReadback,
+	spec storage.NFSPlacementSnapshotSpec,
+) error {
+	if clients == nil || spec.Phase != "Active" || !matchesPublication(state, spec, false) {
+		return errWire
+	}
+	h := Handler{deps: Dependencies{Clients: clients}}
+	if !h.matchesCurrentTargets(ctx, spec, state.Effective) {
+		return errWire
+	}
+	return nil
+}
 
 func matchesPublication(state PublicationReadback, spec storage.NFSPlacementSnapshotSpec, deleting bool) bool {
 	if state.InstancePublicID != spec.InstancePublicID || state.RelationshipPublicID != spec.RelationshipPublicID ||

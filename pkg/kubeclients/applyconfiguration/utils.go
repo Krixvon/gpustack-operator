@@ -1298,10 +1298,14 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &applyconfigurationworkerv1.InstancePersistentVolumeTypeApplyConfiguration{}
 	case workerv1.SchemeGroupVersion.WithKind("InstancePersistentVolumeTypeSpec"):
 		return &applyconfigurationworkerv1.InstancePersistentVolumeTypeSpecApplyConfiguration{}
+	case workerv1.SchemeGroupVersion.WithKind("InstanceSpec"):
+		return &applyconfigurationworkerv1.InstanceSpecApplyConfiguration{}
 	case workerv1.SchemeGroupVersion.WithKind("InstanceSSHPublicKey"):
 		return &applyconfigurationworkerv1.InstanceSSHPublicKeyApplyConfiguration{}
 	case workerv1.SchemeGroupVersion.WithKind("InstanceSSHPublicKeySpec"):
 		return &applyconfigurationworkerv1.InstanceSSHPublicKeySpecApplyConfiguration{}
+	case workerv1.SchemeGroupVersion.WithKind("InstanceStoragePlacement"):
+		return &applyconfigurationworkerv1.InstanceStoragePlacementApplyConfiguration{}
 	case workerv1.SchemeGroupVersion.WithKind("NFSInstancePersistentVolumeSource"):
 		return &applyconfigurationworkerv1.NFSInstancePersistentVolumeSourceApplyConfiguration{}
 	case workerv1.SchemeGroupVersion.WithKind("S3InstancePersistentVolumeSource"):

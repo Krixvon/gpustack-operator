@@ -4,34 +4,26 @@ package v1
 
 import (
 	corev1 "gpustack.ai/gpustack/pkg/kubeclients/applyconfiguration/core/v1"
+	v1alpha1 "gpustack.ai/gpustack/pkg/kubeclients/applyconfiguration/worker/v1alpha1"
 	apicorev1 "k8s.io/api/core/v1"
 )
 
 // InstanceSpecApplyConfiguration represents a declarative configuration of the InstanceSpec type for use
 // with apply.
 //
-// InstanceSpec defines the desired state of Instance.
+// InstanceSpec preserves the original seven wire fields. StoragePlacement is
+// an APIService-only read projection: it must never be persisted in v1alpha1.
 type InstanceSpecApplyConfiguration struct {
-	// DisplayName is the display name of the Instance.
-	DisplayName *string `json:"displayName,omitempty"`
-	// Description is the description of the Instance.
-	Description *string `json:"description,omitempty"`
-	// Type is the name of InstanceType that provisions corresponding resources.
-	//
-	// Immutable after creation.
-	Type *string `json:"type,omitempty"`
-	// InstanceTemplate is the template for the Instance to run.
-	//
-	// Immutable after creation.
-	InstanceTemplateApplyConfiguration `json:",inline"`
-	// Volume is the volume to mount in the Instance.
-	//
-	// Immutable after creation.
-	Volume *InstanceVolumeApplyConfiguration `json:"volume,omitempty"`
-	// SSHPublicKey is the reference to the InstanceSSHPublicKey that contains the SSH public key to access the Instance.
-	//
-	// Immutable after creation.
-	SSHPublicKey *corev1.LocalObjectReferenceApplyConfiguration `json:"sshPublicKey,omitempty"`
+	DisplayName                                 *string `json:"displayName,omitempty"`
+	Description                                 *string `json:"description,omitempty"`
+	Type                                        *string `json:"type,omitempty"`
+	v1alpha1.InstanceTemplateApplyConfiguration `json:",inline"`
+	Volume                                      *v1alpha1.InstanceVolumeApplyConfiguration     `json:"volume,omitempty"`
+	SSHPublicKey                                *corev1.LocalObjectReferenceApplyConfiguration `json:"sshPublicKey,omitempty"`
+	Stop                                        *bool                                          `json:"stop,omitempty"`
+	// StoragePlacement is joined from current Backend authority and its Active
+	// snapshot. All client writes supplying this field are rejected.
+	StoragePlacement *InstanceStoragePlacementApplyConfiguration `json:"storagePlacement,omitempty"`
 }
 
 // InstanceSpecApplyConfiguration constructs a declarative configuration of the InstanceSpec type for use with
@@ -101,7 +93,7 @@ func (b *InstanceSpecApplyConfiguration) WithPrivileged(value bool) *InstanceSpe
 // WithPorts adds the given value to the Ports field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
 // If called multiple times, values provided by each call will be appended to the Ports field.
-func (b *InstanceSpecApplyConfiguration) WithPorts(values ...*InstancePortApplyConfiguration) *InstanceSpecApplyConfiguration {
+func (b *InstanceSpecApplyConfiguration) WithPorts(values ...*v1alpha1.InstancePortApplyConfiguration) *InstanceSpecApplyConfiguration {
 	for i := range values {
 		if values[i] == nil {
 			panic("nil value passed to WithPorts")
@@ -114,7 +106,7 @@ func (b *InstanceSpecApplyConfiguration) WithPorts(values ...*InstancePortApplyC
 // WithEnv adds the given value to the Env field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
 // If called multiple times, values provided by each call will be appended to the Env field.
-func (b *InstanceSpecApplyConfiguration) WithEnv(values ...*InstanceEnvVarApplyConfiguration) *InstanceSpecApplyConfiguration {
+func (b *InstanceSpecApplyConfiguration) WithEnv(values ...*v1alpha1.InstanceEnvVarApplyConfiguration) *InstanceSpecApplyConfiguration {
 	for i := range values {
 		if values[i] == nil {
 			panic("nil value passed to WithEnv")
@@ -127,7 +119,7 @@ func (b *InstanceSpecApplyConfiguration) WithEnv(values ...*InstanceEnvVarApplyC
 // WithResources sets the Resources field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Resources field is set to the value of the last call.
-func (b *InstanceSpecApplyConfiguration) WithResources(value *InstanceResourcesApplyConfiguration) *InstanceSpecApplyConfiguration {
+func (b *InstanceSpecApplyConfiguration) WithResources(value *v1alpha1.InstanceResourcesApplyConfiguration) *InstanceSpecApplyConfiguration {
 	b.InstanceTemplateApplyConfiguration.Resources = value
 	return b
 }
@@ -151,7 +143,7 @@ func (b *InstanceSpecApplyConfiguration) WithImagePullSecret(value *corev1.Local
 // WithVolume sets the Volume field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Volume field is set to the value of the last call.
-func (b *InstanceSpecApplyConfiguration) WithVolume(value *InstanceVolumeApplyConfiguration) *InstanceSpecApplyConfiguration {
+func (b *InstanceSpecApplyConfiguration) WithVolume(value *v1alpha1.InstanceVolumeApplyConfiguration) *InstanceSpecApplyConfiguration {
 	b.Volume = value
 	return b
 }
@@ -161,5 +153,21 @@ func (b *InstanceSpecApplyConfiguration) WithVolume(value *InstanceVolumeApplyCo
 // If called multiple times, the SSHPublicKey field is set to the value of the last call.
 func (b *InstanceSpecApplyConfiguration) WithSSHPublicKey(value *corev1.LocalObjectReferenceApplyConfiguration) *InstanceSpecApplyConfiguration {
 	b.SSHPublicKey = value
+	return b
+}
+
+// WithStop sets the Stop field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Stop field is set to the value of the last call.
+func (b *InstanceSpecApplyConfiguration) WithStop(value bool) *InstanceSpecApplyConfiguration {
+	b.Stop = &value
+	return b
+}
+
+// WithStoragePlacement sets the StoragePlacement field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the StoragePlacement field is set to the value of the last call.
+func (b *InstanceSpecApplyConfiguration) WithStoragePlacement(value *InstanceStoragePlacementApplyConfiguration) *InstanceSpecApplyConfiguration {
+	b.StoragePlacement = value
 	return b
 }

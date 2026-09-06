@@ -89,7 +89,7 @@ func newRig(t *testing.T) *rig {
 	r.publication = placementadmission.PublicationReadback{InstancePublicID: "instance", PublicationGeneration: 1, ReservationState: "reserved"}
 	r.handler, err = NewHandler(Config{true, "release", "system:serviceaccount:backend:publisher"}, Dependencies{r.clients, r.observer, publicationFunc(func(_ context.Context, id string) (placementadmission.PublicationReadback, error) {
 		return r.publication, nil
-	}), r.publisher})
+	}), r.publisher, nil, nil})
 	if err != nil {
 		t.Fatal(err)
 	}

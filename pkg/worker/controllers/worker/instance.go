@@ -27,6 +27,7 @@ import (
 	"gpustack.ai/gpustack/pkg/deviceplugin"
 	"gpustack.ai/gpustack/pkg/kubemeta"
 	"gpustack.ai/gpustack/pkg/nodefeature"
+	"gpustack.ai/gpustack/pkg/storageintent/podplacement"
 	"gpustack.ai/gpustack/pkg/systemmeta"
 	"gpustack.ai/gpustack/pkg/utils/ctrlclix"
 	"gpustack.ai/gpustack/pkg/utils/ctrlhandlerx"
@@ -45,6 +46,9 @@ import (
 type InstanceReconciler struct {
 	Client    ctrlcli.Client
 	APIReader ctrlcli.Reader
+	// StoragePlacement is default-off. When configured it owns every retained
+	// NFS Pod create/recreate API call and is the actual drain implementation.
+	StoragePlacement *podplacement.Runtime
 }
 
 var _ ctrlreconcile.Reconciler = (*InstanceReconciler)(nil)
@@ -266,7 +270,13 @@ func (r *InstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		}
 
 		pod = r.convertPodFromInstance(ctx, inst, instType)
-		err = r.Client.Create(ctx, pod)
+		if r.StoragePlacement == nil {
+			err = r.Client.Create(ctx, pod)
+		} else {
+			err = r.StoragePlacement.Create(ctx, inst, pod, func(createCtx context.Context, p *core.Pod) error {
+				return r.Client.Create(createCtx, p)
+			})
+		}
 		if err != nil {
 			logger.Error(err, "create pod")
 			return ctrl.Result{}, err

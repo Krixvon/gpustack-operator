@@ -10,6 +10,7 @@ syntax = "proto2";
 
 package gpustack.ai.gpustack.api.worker.v1;
 
+import "gpustack.ai/gpustack/api/storageintent/v1alpha1/generated.proto";
 import "gpustack.ai/gpustack/api/worker/v1alpha1/generated.proto";
 import "k8s.io/api/core/v1/generated.proto";
 import "k8s.io/apimachinery/pkg/api/resource/generated.proto";
@@ -53,7 +54,7 @@ message DevicesList {
 message Instance {
   optional .k8s.io.apimachinery.pkg.apis.meta.v1.ObjectMeta metadata = 1;
 
-  optional .gpustack.ai.gpustack.api.worker.v1alpha1.InstanceSpec spec = 2;
+  optional InstanceSpec spec = 2;
 
   optional .gpustack.ai.gpustack.api.worker.v1alpha1.InstanceStatus status = 3;
 }
@@ -346,6 +347,55 @@ message InstanceSSHPublicKeySpec {
 
   // Data is the SSH public key data.
   optional string data = 3;
+}
+
+// InstanceSpec preserves the original seven wire fields. StoragePlacement is
+// an APIService-only read projection: it must never be persisted in v1alpha1.
+message InstanceSpec {
+  // +k8s:validation:maxLength=64
+  optional string displayName = 1;
+
+  // +k8s:validation:maxLength=1024
+  optional string description = 2;
+
+  // +required
+  optional string type = 3;
+
+  optional .gpustack.ai.gpustack.api.worker.v1alpha1.InstanceTemplate instanceTemplate = 4;
+
+  // +required
+  optional .gpustack.ai.gpustack.api.worker.v1alpha1.InstanceVolume volume = 5;
+
+  optional .k8s.io.api.core.v1.LocalObjectReference sshPublicKey = 6;
+
+  optional bool stop = 7;
+
+  // StoragePlacement is joined from current Backend authority and its Active
+  // snapshot. All client writes supplying this field are rejected.
+  // +optional
+  optional InstanceStoragePlacement storagePlacement = 8;
+}
+
+// InstanceStoragePlacement contains exactly the v1 read-only NFS contract.
+message InstanceStoragePlacement {
+  optional int32 contractVersion = 1;
+
+  optional string backendKind = 2;
+
+  optional int64 placementRevision = 3;
+
+  optional string relationshipPublicID = 4;
+
+  optional .gpustack.ai.gpustack.api.storageintent.v1alpha1.NFSPodBinding podBinding = 5;
+
+  optional .gpustack.ai.gpustack.api.storageintent.v1alpha1.NFSPolicyReference policyRef = 6;
+
+  optional .gpustack.ai.gpustack.api.storageintent.v1alpha1.NFSProbeReference probeRef = 7;
+
+  optional string endpointFingerprint = 8;
+
+  // +listType=atomic
+  repeated .gpustack.ai.gpustack.api.storageintent.v1alpha1.NFSEligibleNode eligibleNodes = 9;
 }
 
 // InstanceType is the schema for worker.gpustack.ai.

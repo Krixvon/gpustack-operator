@@ -46,11 +46,12 @@ func init() {
 }
 
 type Worker struct {
-	RoutingPort     int32
-	RoutingCaBundle []byte
-	Manufacturers   []string
-	Manager         *manager.Manager
-	APIServer       *genericapiserver.GenericAPIServer
+	RoutingPort      int32
+	RoutingCaBundle  []byte
+	Manufacturers    []string
+	Manager          *manager.Manager
+	APIServer        *genericapiserver.GenericAPIServer
+	storagePlacement *storagePlacementRuntime
 }
 
 func (w *Worker) Prepare(ctx context.Context) error {
@@ -137,6 +138,9 @@ func (w *Worker) Prepare(ctx context.Context) error {
 }
 
 func (w *Worker) Start(ctx context.Context) error {
+	if err := w.storagePlacement.wire(w); err != nil {
+		return err
+	}
 	cm := w.Manager.CtrlManager
 	mu := w.APIServer.Handler.NonGoRestfulMux
 
@@ -189,6 +193,10 @@ func (w *Worker) Start(ctx context.Context) error {
 
 	// Start.
 	gp := gox.GroupWithContextIn(ctx)
+	if w.storagePlacement != nil {
+		gp.Go(w.storagePlacement.leader.Run)
+		gp.Go(w.storagePlacement.run)
+	}
 	gp.Go(func(ctx context.Context) error {
 		// NB(thxCode): we start the manager after extension api is ready,
 		// which allows the controller to index the extension api resources.

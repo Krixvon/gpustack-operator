@@ -6,6 +6,7 @@
 package worker
 
 import (
+	storageintentv1alpha1 "gpustack.ai/gpustack/api/storageintent/v1alpha1"
 	v1 "gpustack.ai/gpustack/api/worker/v1"
 	v1alpha1 "gpustack.ai/gpustack/api/worker/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
@@ -43,6 +44,8 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		v1.InstanceSSHPublicKey{}.OpenAPIModelName():                  schema_gpustack_api_worker_v1_InstanceSSHPublicKey(ref),
 		v1.InstanceSSHPublicKeyList{}.OpenAPIModelName():              schema_gpustack_api_worker_v1_InstanceSSHPublicKeyList(ref),
 		v1.InstanceSSHPublicKeySpec{}.OpenAPIModelName():              schema_gpustack_api_worker_v1_InstanceSSHPublicKeySpec(ref),
+		v1.InstanceSpec{}.OpenAPIModelName():                          schema_gpustack_api_worker_v1_InstanceSpec(ref),
+		v1.InstanceStoragePlacement{}.OpenAPIModelName():              schema_gpustack_api_worker_v1_InstanceStoragePlacement(ref),
 		v1.InstanceType{}.OpenAPIModelName():                          schema_gpustack_api_worker_v1_InstanceType(ref),
 		v1.InstanceTypeAccelerator{}.OpenAPIModelName():               schema_gpustack_api_worker_v1_InstanceTypeAccelerator(ref),
 		v1.InstanceTypeAcceleratorCPU{}.OpenAPIModelName():            schema_gpustack_api_worker_v1_InstanceTypeAcceleratorCPU(ref),
@@ -500,7 +503,7 @@ func schema_gpustack_api_worker_v1_Instance(ref common.ReferenceCallback) common
 					"spec": {
 						SchemaProps: spec.SchemaProps{
 							Default: map[string]interface{}{},
-							Ref:     ref(v1alpha1.InstanceSpec{}.OpenAPIModelName()),
+							Ref:     ref(v1.InstanceSpec{}.OpenAPIModelName()),
 						},
 					},
 					"status": {
@@ -514,7 +517,7 @@ func schema_gpustack_api_worker_v1_Instance(ref common.ReferenceCallback) common
 			},
 		},
 		Dependencies: []string{
-			v1alpha1.InstanceSpec{}.OpenAPIModelName(), v1alpha1.InstanceStatus{}.OpenAPIModelName(), metav1.ObjectMeta{}.OpenAPIModelName()},
+			v1.InstanceSpec{}.OpenAPIModelName(), v1alpha1.InstanceStatus{}.OpenAPIModelName(), metav1.ObjectMeta{}.OpenAPIModelName()},
 	}
 }
 
@@ -1378,6 +1381,268 @@ func schema_gpustack_api_worker_v1_InstanceSSHPublicKeySpec(ref common.Reference
 				},
 			},
 		},
+	}
+}
+
+func schema_gpustack_api_worker_v1_InstanceSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "InstanceSpec preserves the original seven wire fields. StoragePlacement is an APIService-only read projection: it must never be persisted in v1alpha1.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"displayName": {
+						SchemaProps: spec.SchemaProps{
+							MaxLength: ptr.To[int64](64),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"description": {
+						SchemaProps: spec.SchemaProps{
+							MaxLength: ptr.To[int64](1024),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"type": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"image": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Image is the container image to run.",
+							Default:     "",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"imagePullPolicy": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ImagePullPolicy is the image pull policy to use.\n\n\nPossible enum values:\n - `\"Always\"` means that kubelet always attempts to pull the latest image. Container will fail If the pull fails.\n - `\"IfNotPresent\"` means that kubelet pulls if the image isn't present on disk. Container will fail if the image isn't present and the pull fails.\n - `\"Never\"` means that kubelet never pulls an image, but only uses a local image. Container will fail if the image isn't present",
+							Default:     "IfNotPresent",
+							Type:        []string{"string"},
+							Format:      "",
+							Enum:        []interface{}{"Always", "IfNotPresent", "Never"},
+						},
+					},
+					"command": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "Command is the command to run in the Instance, which should overwrite the default command in the container image CMD.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Default: "",
+										Type:    []string{"string"},
+										Format:  "",
+									},
+								},
+							},
+						},
+					},
+					"privileged": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Privileged indicates whether the container should run in privileged mode.",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
+					"ports": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"port",
+									"protocol",
+								},
+								"x-kubernetes-list-type":       "map",
+								"x-kubernetes-patch-merge-key": "port",
+								"x-kubernetes-patch-strategy":  "merge",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "Ports is the list of ports to expose from the Instance.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Default: map[string]interface{}{},
+										Ref:     ref(v1alpha1.InstancePort{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"env": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type":       "map",
+								"x-kubernetes-patch-merge-key": "name",
+								"x-kubernetes-patch-strategy":  "merge",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "Env is the list of environment variables to set in the Instance.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Default: map[string]interface{}{},
+										Ref:     ref(v1alpha1.InstanceEnvVar{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"resources": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Resources is the resource requirements for the Instance.",
+							Ref:         ref(v1alpha1.InstanceResources{}.OpenAPIModelName()),
+						},
+					},
+					"volumeMount": {
+						SchemaProps: spec.SchemaProps{
+							Description: "VolumeMount is a path to mount the volume in the Instance.",
+							Default:     "/workspace",
+							MaxLength:   ptr.To[int64](1024),
+							Pattern:     "^(/[^/]+)+$",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"imagePullSecret": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ImagePullSecret is the reference to the InstanceImagePullSecret that contains the credentials to pull the container image.",
+							Ref:         ref(corev1.LocalObjectReference{}.OpenAPIModelName()),
+						},
+					},
+					"volume": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1alpha1.InstanceVolume{}.OpenAPIModelName()),
+						},
+					},
+					"sshPublicKey": {
+						SchemaProps: spec.SchemaProps{
+							Ref: ref(corev1.LocalObjectReference{}.OpenAPIModelName()),
+						},
+					},
+					"stop": {
+						SchemaProps: spec.SchemaProps{
+							Type:   []string{"boolean"},
+							Format: "",
+						},
+					},
+					"storagePlacement": {
+						SchemaProps: spec.SchemaProps{
+							Description: "StoragePlacement is joined from current Backend authority and its Active snapshot. All client writes supplying this field are rejected.",
+							Ref:         ref(v1.InstanceStoragePlacement{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"type", "image", "volume"},
+			},
+		},
+		Dependencies: []string{
+			v1.InstanceStoragePlacement{}.OpenAPIModelName(), v1alpha1.InstanceEnvVar{}.OpenAPIModelName(), v1alpha1.InstancePort{}.OpenAPIModelName(), v1alpha1.InstanceResources{}.OpenAPIModelName(), v1alpha1.InstanceVolume{}.OpenAPIModelName(), corev1.LocalObjectReference{}.OpenAPIModelName()},
+	}
+}
+
+func schema_gpustack_api_worker_v1_InstanceStoragePlacement(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "InstanceStoragePlacement contains exactly the v1 read-only NFS contract.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"contractVersion": {
+						SchemaProps: spec.SchemaProps{
+							Default: 0,
+							Type:    []string{"integer"},
+							Format:  "int32",
+						},
+					},
+					"backendKind": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"placementRevision": {
+						SchemaProps: spec.SchemaProps{
+							Default: 0,
+							Type:    []string{"integer"},
+							Format:  "int64",
+						},
+					},
+					"relationshipPublicID": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"podBinding": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(storageintentv1alpha1.NFSPodBinding{}.OpenAPIModelName()),
+						},
+					},
+					"policyRef": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(storageintentv1alpha1.NFSPolicyReference{}.OpenAPIModelName()),
+						},
+					},
+					"probeRef": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(storageintentv1alpha1.NFSProbeReference{}.OpenAPIModelName()),
+						},
+					},
+					"endpointFingerprint": {
+						SchemaProps: spec.SchemaProps{
+							Default: "",
+							Type:    []string{"string"},
+							Format:  "",
+						},
+					},
+					"eligibleNodes": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Default: map[string]interface{}{},
+										Ref:     ref(storageintentv1alpha1.NFSEligibleNode{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"contractVersion", "backendKind", "placementRevision", "relationshipPublicID", "podBinding", "policyRef", "probeRef", "endpointFingerprint", "eligibleNodes"},
+			},
+		},
+		Dependencies: []string{
+			storageintentv1alpha1.NFSEligibleNode{}.OpenAPIModelName(), storageintentv1alpha1.NFSPodBinding{}.OpenAPIModelName(), storageintentv1alpha1.NFSPolicyReference{}.OpenAPIModelName(), storageintentv1alpha1.NFSProbeReference{}.OpenAPIModelName()},
 	}
 }
 

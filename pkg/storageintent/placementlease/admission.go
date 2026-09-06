@@ -18,6 +18,7 @@ import (
 	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes"
 	"gpustack.ai/gpustack/pkg/storageintent/placementadmission"
 	"gpustack.ai/gpustack/pkg/storageintent/placementname"
+	"gpustack.ai/gpustack/pkg/storageintent/placementread"
 )
 
 // Config is inert by default. No webhook registration or installation occurs.
@@ -31,6 +32,8 @@ type Dependencies struct {
 	Leader    *LeaderObserver
 	Backend   placementadmission.PublicationReader
 	Publisher FenceAuthority
+	Instances *placementread.Reader
+	Operator  *DirectFenceObserver
 }
 
 // FenceAuthority is sealed to actual private session/observation implementations
@@ -230,10 +233,10 @@ func (h *Handler) placementMutation(ctx context.Context, r admission.Request, ol
 		if next.Spec.RenewTime == nil || reflect.DeepEqual(next.Spec.RenewTime, old.Spec.RenewTime) || !sameObject(x, old) {
 			return errUnavailable
 		}
-		// Operator expiry authority must come from its actual handoff session.
-		// That cross-runtime session is not yet connected: never bless a stale
-		// operator simply because its Pod still holds the leader election Lease.
-		return errUnavailable
+		if h.deps.Operator == nil {
+			return errUnavailable
+		}
+		return h.deps.Operator.checkOperatorCurrent(id, old)
 	}
 	if instanceID(old) != id || h.deps.Publisher == nil || old.Annotations[AckKey] != "" || next.Annotations[AckKey] == "" {
 		return errUnavailable
@@ -276,10 +279,20 @@ func (h *Handler) backendMutation(ctx context.Context, r admission.Request, id s
 		return errUnavailable
 	}
 	if holder(next) != "backend-publisher/"+id {
-		// Handoff additionally needs current aggregated Instance storagePlacement
-		// readback; its runtime field/adapter is still absent, so do not substitute
-		// a Snapshot shape or a Boolean attestation for that prerequisite.
-		return errUnavailable
+		if r.Operation != admissionv1.Update || h.deps.Instances == nil || h.deps.Publisher == nil ||
+			h.deps.Publisher.checkCurrent(id, old) != nil || publication.ReservationState != "current" {
+			return errUnavailable
+		}
+		f, err := h.deps.Publisher.ReadPublisherFence(ctx, id)
+		if err != nil || !sameObject(f.Lease, old) || !exactHandoff(old, next, f.CurrentLeaderPodUID) {
+			return errUnavailable
+		}
+		current, err := h.deps.Instances.ReadAggregated(ctx, id)
+		if err != nil || current.Binding.PublicationGeneration != publication.PublicationGeneration ||
+			current.Snapshot.Spec.PublicationGeneration != f.Request.TargetGeneration {
+			return errUnavailable
+		}
+		return h.deps.Publisher.checkCurrent(id, old)
 	}
 	request, err := selectedRequest(next.Annotations)
 	if err != nil || request.TargetPublicationGeneration != publication.PublicationGeneration {
