@@ -7,10 +7,13 @@ import (
 	"testing"
 	"time"
 
+	storage "gpustack.ai/gpustack/api/storageintent/v1alpha1"
 	workercore "gpustack.ai/gpustack/api/worker/v1alpha1"
 	fixture "gpustack.ai/gpustack/internal/storageplacementtest"
 	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes/fake"
+	"gpustack.ai/gpustack/pkg/storageintent/placementadmission"
 	"gpustack.ai/gpustack/pkg/storageintent/placementlease"
+	"gpustack.ai/gpustack/pkg/storageintent/placementread"
 	admissionv1 "k8s.io/api/admission/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -169,6 +172,156 @@ func TestRealDrainHandoffCreateAdmissionAndImmutability(t *testing.T) {
 		}); err == nil {
 		t.Fatal("proof loss not closed")
 	}
+}
+
+func TestCurrentPlacementDegradesRecoversAndRejectsStaleCreate(t *testing.T) {
+	f, r := rig(t)
+	ctx := context.Background()
+	h, err := NewHandler(true, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Begin(t)
+	f.Acknowledge(t, r)
+	f.Handoff(t)
+
+	var stale *core.Pod
+	if err = r.Create(ctx, f.Raw, basePod(f), func(_ context.Context, p *core.Pod) error {
+		stale = p.DeepCopy()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stale == nil || stale.Annotations[GenerationKey] != "1" || stale.Annotations[RevisionKey] != "1" {
+		t.Fatal("generation 1 Pod identity unavailable")
+	}
+	assertPodCount := func(want int) {
+		t.Helper()
+		pods, listErr := f.Clients.CoreV1().Pods("workload").List(ctx, meta.ListOptions{})
+		if listErr != nil || len(pods.Items) != want {
+			t.Fatalf("workload Pod count = %d, err = %v; want %d", len(pods.Items), listErr, want)
+		}
+	}
+	assertPodCount(0)
+
+	f.Publication.Effective = nil
+	called := 0
+	if err = r.Create(ctx, f.Raw, basePod(f), func(context.Context, *core.Pod) error {
+		called++
+		return nil
+	}); err == nil || called != 0 {
+		t.Fatal("degraded current placement admitted a new Pod")
+	}
+	if h.Handle(ctx, podRequest(t, admissionv1.Create, nil, stale)).Allowed {
+		t.Fatal("generation 1 Pod admitted after proof loss")
+	}
+	assertPodCount(0)
+
+	priorSpec := f.Snapshot.Spec
+	pending := f.Snapshot.DeepCopy()
+	pending.ResourceVersion = "snapshot/0043"
+	pending.Spec.PublicationGeneration = 2
+	pending.Spec.Phase = "Pending"
+	pending.Spec.PlacementRevision = 1
+	pending.Spec.CandidatePlacementRevision = ptr.To(int64(2))
+	pending.Spec.CandidateDigest = ptr.To("candidate-digest-2")
+	pending.Spec.PodBinding = nil
+	pending.Spec.PolicyRef = nil
+	pending.Spec.ProbeRef = nil
+	pending.Spec.EndpointFingerprint = nil
+	pending.Spec.EligibleNodes = nil
+	f.Snapshot, err = f.Clients.StorageIntentV1alpha1().NFSPlacementSnapshots("release").Update(ctx, pending, meta.UpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Publication.PublicationGeneration = 2
+	f.Publication.Pending = &placementadmission.PendingRecord{
+		PriorRevision:     1,
+		PriorDigest:       "candidate-digest",
+		CandidateRevision: 2,
+		CandidateDigest:   "candidate-digest-2",
+	}
+	f.Binding.PublicationGeneration = 2
+	called = 0
+	if err = r.Create(ctx, f.Raw, basePod(f), func(context.Context, *core.Pod) error {
+		called++
+		return nil
+	}); err == nil || called != 0 {
+		t.Fatal("Pending generation 2 admitted a new Pod")
+	}
+
+	f.Begin(t)
+	f.Acknowledge(t, r)
+	probe, err := f.Clients.StorageIntentV1alpha1().NFSReachabilityProbes().Get(ctx, "probe", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Generation = 2
+	probe.ResourceVersion = "probe/2"
+	probe, err = f.Clients.StorageIntentV1alpha1().NFSReachabilityProbes().Update(ctx, probe, meta.UpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := f.Snapshot.DeepCopy()
+	active.ResourceVersion = "snapshot/0044"
+	active.Spec = priorSpec
+	active.Spec.PublicationGeneration = 2
+	active.Spec.PlacementRevision = 2
+	active.Spec.Phase = "Active"
+	active.Spec.CandidatePlacementRevision = nil
+	active.Spec.CandidateDigest = nil
+	active.Spec.ProbeRef = &storage.NFSProbeReference{
+		Name:       probe.Name,
+		UID:        string(probe.UID),
+		Generation: probe.Generation,
+	}
+	oldSnapshotUID := f.Snapshot.UID
+	f.Snapshot, err = f.Clients.StorageIntentV1alpha1().NFSPlacementSnapshots("release").Update(ctx, active, meta.UpdateOptions{})
+	if err != nil || f.Snapshot.UID != oldSnapshotUID {
+		t.Fatalf("generation 2 snapshot replacement failed: %v", err)
+	}
+	f.Publication.Pending = nil
+	f.Publication.Committed = &placementadmission.CommittedRecord{
+		Spec:            f.Snapshot.Spec,
+		CandidateDigest: "candidate-digest-2",
+	}
+	f.Publication.Effective = &placementadmission.EffectiveReadback{
+		ClusterPublicID:     "cluster",
+		PodBinding:          *f.Snapshot.Spec.PodBinding,
+		PolicyRef:           *f.Snapshot.Spec.PolicyRef,
+		ProbeRef:            *f.Snapshot.Spec.ProbeRef,
+		EndpointFingerprint: *f.Snapshot.Spec.EndpointFingerprint,
+		EligibleNodes:       f.Snapshot.Spec.EligibleNodes,
+	}
+	joined, err := f.Clients.WorkerV1().Instances(f.Raw.Namespace).Get(ctx, f.Raw.Name, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined.Spec.StoragePlacement = placementread.Projection(f.Snapshot.Spec)
+	if _, err = f.Clients.WorkerV1().Instances(f.Raw.Namespace).Update(ctx, joined, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f.Handoff(t)
+
+	var created *core.Pod
+	if err = r.Create(ctx, f.Raw, basePod(f), func(ctx context.Context, p *core.Pod) error {
+		response := h.Handle(ctx, podRequest(t, admissionv1.Create, nil, p))
+		if !response.Allowed {
+			t.Fatalf("generation 2 admission denied: %v", response.Result)
+		}
+		created, err = f.Clients.CoreV1().Pods(p.Namespace).Create(ctx, p, meta.CreateOptions{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if created == nil || created.Annotations[GenerationKey] != "2" || created.Annotations[RevisionKey] != "2" {
+		t.Fatal("generation 2 Pod identity unavailable")
+	}
+	assertPodCount(1)
+	if h.Handle(ctx, podRequest(t, admissionv1.Create, nil, stale)).Allowed {
+		t.Fatal("stale generation 1 Pod revived after generation 2 recovery")
+	}
+	assertPodCount(1)
 }
 
 func TestPendingBackendDrainRejectsNewPodCreate(t *testing.T) {
