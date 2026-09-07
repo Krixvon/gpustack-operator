@@ -175,6 +175,19 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
+  # Exact readback only for Backend compatibility verification.
+  - apiGroups: [""]
+    resources: ["resourcequotas"]
+    resourceNames: ["nfs-reachability-observations"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    resourceNames: [{{ range $index, $suffix := list "topology" "probe" "backend" "unmounter" }}{{ if $index }}, {{ end }}{{ printf "%s-storage-%s" $worker $suffix | quote }}{{ end }}]
+    verbs: ["get"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    resourceNames: [{{ range $index, $suffix := list "probe" "backend" "unmounter" }}{{ if $index }}, {{ end }}{{ printf "%s-storage-%s" $worker $suffix | quote }}{{ end }}]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -204,6 +217,22 @@ rules:
   - apiGroups: ["worker.gpustack.ai"]
     resources: ["instances"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    resourceNames: ["nfsdetachintents.storage.gpustack.ai", "nfsplacementsnapshots.storage.gpustack.ai", "nfsreachabilityobservations.storage.gpustack.ai", "nfsreachabilityprobes.storage.gpustack.ai", "nfsunmountreceipts.storage.gpustack.ai"]
+    verbs: ["get"]
+  - apiGroups: ["apiregistration.k8s.io"]
+    resources: ["apiservices"]
+    resourceNames: ["v1.worker.gpustack.ai", "v1.gpustack.ai"]
+    verbs: ["get"]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingwebhookconfigurations"]
+    resourceNames: ["nfs-observation.storage.gpustack.ai", "nfs-placement.storage.gpustack.ai", "nfs-terminal-carriers.storage.gpustack.ai", "placement-leases.storage.gpustack.ai", "instance-pods.storage.gpustack.ai"]
+    verbs: ["get"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles", "clusterrolebindings"]
+    resourceNames: [{{ range $index, $suffix := list "topology" "probe" "backend" "unmounter" }}{{ if $index }}, {{ end }}{{ printf "%s-storage-%s" $worker $suffix | quote }}{{ end }}]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

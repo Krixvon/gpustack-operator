@@ -98,6 +98,12 @@ image:
   # @schema
   # type: string
   # @schema
+  # -- Exact digest. Required when storageAPI.enabled=true; deliberately empty
+  # until a compatible image is actually published.
+  digest: ""
+  # @schema
+  # type: string
+  # @schema
   # -- Operator image tag; defaults to "v<.Chart.AppVersion>" when empty.
   tag: ""
   # @schema

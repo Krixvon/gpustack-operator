@@ -315,6 +315,12 @@
     "image": {
       "description": "Default operator image (shared by the worker and the device-manager). Each\ncomponent may override any of these keys via its own `image` block.",
       "properties": {
+        "digest": {
+          "default": "",
+          "description": "Exact operator image digest; required when storageAPI is enabled.",
+          "title": "digest",
+          "type": "string"
+        },
         "pullPolicy": {
           "default": "IfNotPresent",
           "description": "Operator image pull policy.",

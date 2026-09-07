@@ -52,7 +52,7 @@ Device-manager resource name: "<fullname>-device-manager".
 {{- end -}}
 
 {{/*
-Resolved operator image reference "{registry/}{namespace/}repository:tag" for a component.
+Resolved operator image reference "{registry/}{namespace/}repository@digest" or tag for a component.
 Overlays the component's `image` overrides on the chart-level `image` defaults.
 When global.imageNamespace is non-empty it replaces the namespace segment of
 `image.repository`; when global.imageRegistry is non-empty it is prepended.
@@ -69,8 +69,17 @@ Tag defaults to "v<.Chart.AppVersion>" when unset.
 {{- with $root.Values.global.imageRegistry -}}
 {{- $repository = printf "%s/%s" (trimSuffix "/" .) $repository -}}
 {{- end -}}
+{{- if $image.digest -}}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $image.digest) -}}
+{{- fail "image.digest must be sha256:<64 lowercase hex>" -}}
+{{- end -}}
+{{- printf "%s@%s" $repository $image.digest -}}
+{{- else if $root.Values.storageAPI.enabled -}}
+{{- fail "storageAPI requires image.digest; tag-only images remain compatibility-dark" -}}
+{{- else -}}
 {{- $tag := default (printf "v%s" $root.Chart.AppVersion) $image.tag -}}
 {{- printf "%s:%s" $repository $tag -}}
+{{- end -}}
 {{- end -}}
 
 {{/*

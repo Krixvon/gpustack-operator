@@ -71,13 +71,16 @@ func render(t *testing.T, values map[string]any) (string, error) {
 			strings.HasSuffix(key, "templates/worker/deployment.yaml") ||
 			strings.HasSuffix(key, "templates/device-manager/serviceaccount.yaml") {
 			output.WriteString(files[key])
+			// Helm renders each template as a separate object stream. Preserve
+			// that boundary when this test concatenates selected template files.
+			output.WriteString("\n---\n")
 		}
 	}
 	return output.String(), nil
 }
 
 func enabledValues() map[string]any {
-	return map[string]any{"storageAPI": map[string]any{
+	return map[string]any{"image": map[string]any{"digest": "sha256:" + strings.Repeat("a", 64)}, "storageAPI": map[string]any{
 		"enabled": true, "admissionRuntimeReady": true,
 		"releaseNamespace": "gpustack-system", "caBundlePEM": "test-ca",
 		"backendReader": map[string]any{
@@ -106,6 +109,10 @@ func TestStorageAPIBundleIsDarkWithoutCompletePrerequisites(t *testing.T) {
 			"enabled": true, "admissionRuntimeReady": true, "caBundlePEM": "test-ca",
 			"backendReader": map[string]any{"url": "https://backend.example"},
 		}},
+		"operator digest absent": {"storageAPI": map[string]any{
+			"enabled": true, "admissionRuntimeReady": true, "caBundlePEM": "test-ca",
+			"backendReader": map[string]any{"url": "https://backend.example", "credentialSecretName": "reader", "credentialSecretKey": "api-key"},
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := render(t, values); err == nil {
@@ -121,6 +128,7 @@ func TestStorageAPIBundleRendersExactExternalContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, exact := range []string{
+		"gpustack/gpustack-operator@sha256:" + strings.Repeat("a", 64),
 		"name: nfsreachabilityprobes.storage.gpustack.ai", "scope: Cluster",
 		"name: nfsreachabilityobservations.storage.gpustack.ai",
 		"name: nfsplacementsnapshots.storage.gpustack.ai",
@@ -171,6 +179,74 @@ func TestStorageAPIBundleRendersExactExternalContract(t *testing.T) {
 	}
 	if strings.Contains(output, "kind: DaemonSet") {
 		t.Fatal("storage API enablement implicitly enabled the node-local unmounter")
+	}
+}
+
+func TestBackendCompatibilityReadbacksAreExactGetOnly(t *testing.T) {
+	output, err := render(t, enabledValues())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := boundRulesForServiceAccount(t, output, "test-gpustack-operator-worker-storage-backend")
+	expected := []struct {
+		group     string
+		resources []string
+		names     []string
+	}{
+		{"", []string{"resourcequotas"}, []string{"nfs-reachability-observations"}},
+		{"", []string{"serviceaccounts"}, []string{
+			"test-gpustack-operator-worker-storage-topology",
+			"test-gpustack-operator-worker-storage-probe",
+			"test-gpustack-operator-worker-storage-backend",
+			"test-gpustack-operator-worker-storage-unmounter",
+		}},
+		{"rbac.authorization.k8s.io", []string{"roles", "rolebindings"}, []string{
+			"test-gpustack-operator-worker-storage-probe",
+			"test-gpustack-operator-worker-storage-backend",
+			"test-gpustack-operator-worker-storage-unmounter",
+		}},
+		{"apiextensions.k8s.io", []string{"customresourcedefinitions"}, []string{
+			"nfsdetachintents.storage.gpustack.ai",
+			"nfsplacementsnapshots.storage.gpustack.ai",
+			"nfsreachabilityobservations.storage.gpustack.ai",
+			"nfsreachabilityprobes.storage.gpustack.ai",
+			"nfsunmountreceipts.storage.gpustack.ai",
+		}},
+		{"apiregistration.k8s.io", []string{"apiservices"}, []string{"v1.worker.gpustack.ai", "v1.gpustack.ai"}},
+		{"admissionregistration.k8s.io", []string{"validatingwebhookconfigurations"}, []string{
+			"nfs-observation.storage.gpustack.ai",
+			"nfs-placement.storage.gpustack.ai",
+			"nfs-terminal-carriers.storage.gpustack.ai",
+			"placement-leases.storage.gpustack.ai",
+			"instance-pods.storage.gpustack.ai",
+		}},
+		{"rbac.authorization.k8s.io", []string{"clusterroles", "clusterrolebindings"}, []string{
+			"test-gpustack-operator-worker-storage-topology",
+			"test-gpustack-operator-worker-storage-probe",
+			"test-gpustack-operator-worker-storage-backend",
+			"test-gpustack-operator-worker-storage-unmounter",
+		}},
+	}
+	key := func(values []string) string {
+		copied := append([]string(nil), values...)
+		sort.Strings(copied)
+		return strings.Join(copied, "\x00")
+	}
+	for _, wanted := range expected {
+		found := false
+		for _, rule := range rules {
+			if len(rule.APIGroups) != 1 || rule.APIGroups[0] != wanted.group ||
+				key(rule.Resources) != key(wanted.resources) {
+				continue
+			}
+			found = true
+			if key(rule.Verbs) != "get" || key(rule.ResourceNames) != key(wanted.names) {
+				t.Fatalf("compatibility readback is not exact GET-only: %#v", rule)
+			}
+		}
+		if !found {
+			t.Fatalf("missing compatibility readback for %s %v", wanted.group, wanted.resources)
+		}
 	}
 }
 
