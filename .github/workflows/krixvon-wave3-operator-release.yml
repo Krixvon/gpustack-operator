@@ -1,0 +1,238 @@
+name: krixvon-wave3-operator-release
+
+# External prerequisites: `wave3-release` must have required reviewers; repository rules must enforce tag protection for wave3-storage-v*.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_repository:
+        description: Krixvon GHCR Operator image repository (without tag)
+        required: true
+        default: ghcr.io/krixvon/gpustack-operator
+        type: string
+      handoff_repository:
+        description: Krixvon GHCR Operator handoff repository (without tag)
+        required: true
+        default: ghcr.io/krixvon/wave3-operator-handoff
+        type: string
+      operator_namespace:
+        description: Namespace encoded into the signed install bundle
+        required: true
+        type: string
+      backend_reader_url:
+        description: Exact trusted HTTPS Backend reader origin encoded into the bundle
+        required: true
+        type: string
+      ca_bundle_pem_base64:
+        description: Base64 PEM CA pinned into APIService and webhook clients
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    environment: wave3-release
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Validate immutable release request
+        env:
+          RELEASE_REF: ${{ github.ref }}
+          RELEASE_REF_NAME: ${{ github.ref_name }}
+          OPERATOR_COMMIT: ${{ github.sha }}
+          IMAGE_REPOSITORY: ${{ inputs.image_repository }}
+          HANDOFF_REPOSITORY: ${{ inputs.handoff_repository }}
+          OPERATOR_NAMESPACE: ${{ inputs.operator_namespace }}
+          BACKEND_READER_URL: ${{ inputs.backend_reader_url }}
+          CA_BUNDLE_PEM_BASE64: ${{ inputs.ca_bundle_pem_base64 }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          [[ "${REPOSITORY_OWNER,,}" == "krixvon" ]] || { echo "Krixvon-owned fork required" >&2; exit 1; }
+          [[ "${RELEASE_REF}" =~ ^refs/tags/wave3-storage-v[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$ ]] || { echo "release must run from a canonical wave3-storage-v* tag" >&2; exit 1; }
+          [[ "${OPERATOR_COMMIT}" =~ ^[0-9a-f]{40}$ ]] || { echo "operator_commit must be exact lowercase 40-hex" >&2; exit 1; }
+          EXACT_VERSION="${RELEASE_REF_NAME#wave3-storage-}"
+          [[ "${EXACT_VERSION}" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$ ]] || { echo "exact_version is not canonical" >&2; exit 1; }
+          [[ "${IMAGE_REPOSITORY}" =~ ^ghcr\.io/krixvon/[a-z0-9._/-]+$ ]] || { echo "invalid Krixvon image repository" >&2; exit 1; }
+          [[ "${HANDOFF_REPOSITORY}" =~ ^ghcr\.io/krixvon/[a-z0-9._/-]+$ ]] || { echo "invalid Krixvon handoff repository" >&2; exit 1; }
+          [[ "${OPERATOR_NAMESPACE}" =~ ^w3-batchb-[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]]
+          [[ "${BACKEND_READER_URL}" =~ ^https://[^/?#[:space:]]+(:[0-9]{1,5})?$ ]]
+          [[ -n "${CA_BUNDLE_PEM_BASE64}" ]]
+          printf 'EXACT_VERSION=%s\nOPERATOR_COMMIT=%s\n' "${EXACT_VERSION}" "${OPERATOR_COMMIT}" >>"${GITHUB_ENV}"
+
+      - name: Checkout exact Operator source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Prove source identity
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "${OPERATOR_COMMIT}" ]]
+          [[ -z "$(git status --porcelain)" ]]
+
+      - name: Setup Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: v3.21.0
+
+      - name: Setup Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Setup cosign
+        uses: sigstore/cosign-installer@0f983226cbf1ee0368469d3e2b33417ceec4c225 # v3.0.2
+
+      - name: Setup ORAS
+        uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
+
+      - name: Login to GHCR with workflow token
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Install OCI archive copier
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends skopeo
+
+      - name: Build and verify Operator before publication
+        env:
+          IMAGE_REPOSITORY: ${{ inputs.image_repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p .dist/wave3-operator
+          OPERATOR_TAG="${IMAGE_REPOSITORY}:${EXACT_VERSION}-${OPERATOR_COMMIT:0:12}"
+          LOCAL_TAG="krixvon/operator-release-check:${OPERATOR_COMMIT}"
+          docker buildx build \
+            --platform linux/amd64 \
+            --file pack/gpustack-operator/Dockerfile \
+            --build-arg "GPUSTACK_GIT_COMMIT=${OPERATOR_COMMIT}" \
+            --build-arg "GPUSTACK_GIT_VERSION=${EXACT_VERSION}" \
+            --provenance=false --sbom=false \
+            --output type=oci,dest=.dist/wave3-operator/gpustack-operator.oci.tar \
+            .
+          OPERATOR_DIGEST="$(skopeo inspect --format '{{.Digest}}' oci-archive:.dist/wave3-operator/gpustack-operator.oci.tar)"
+          [[ "${OPERATOR_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          skopeo copy oci-archive:.dist/wave3-operator/gpustack-operator.oci.tar "docker-daemon:${LOCAL_TAG}"
+          version_output="$(docker run --rm --pull=never --entrypoint /usr/bin/gpustack-operator "${LOCAL_TAG}" --version 2>&1)"
+          [[ "${version_output}" =~ ^gpustack-operator\ version\ ([^[:space:]\(\)]+)\ \(([0-9a-f]{40})\)$ ]]
+          [[ "${BASH_REMATCH[1]}" == "${EXACT_VERSION}" ]]
+          [[ "${BASH_REMATCH[2]}" == "${OPERATOR_COMMIT}" ]]
+          skopeo copy oci-archive:.dist/wave3-operator/gpustack-operator.oci.tar "docker://${OPERATOR_TAG}"
+          PUBLISHED_DIGEST="$(skopeo inspect --format '{{.Digest}}' "docker://${OPERATOR_TAG}")"
+          [[ "${PUBLISHED_DIGEST}" == "${OPERATOR_DIGEST}" ]] || { echo "registry changed Operator manifest digest" >&2; exit 1; }
+          OPERATOR_IMAGE_REF="${IMAGE_REPOSITORY}@${OPERATOR_DIGEST}"
+          printf 'OPERATOR_DIGEST=%s\nOPERATOR_IMAGE_REF=%s\n' "${OPERATOR_DIGEST}" "${OPERATOR_IMAGE_REF}" >>"${GITHUB_ENV}"
+          cosign sign --yes "${IMAGE_REPOSITORY}@${OPERATOR_DIGEST}"
+
+      - name: Materialize and sign deterministic Operator artifacts
+        env:
+          OPERATOR_NAMESPACE: ${{ inputs.operator_namespace }}
+          BACKEND_READER_URL: ${{ inputs.backend_reader_url }}
+          CA_BUNDLE_PEM_BASE64: ${{ inputs.ca_bundle_pem_base64 }}
+          IMAGE_REPOSITORY: ${{ inputs.image_repository }}
+        run: |
+          set -euo pipefail
+          out=.dist/wave3-operator
+          printf '%s' "${CA_BUNDLE_PEM_BASE64}" | base64 --decode >"${out}/operator-ca.pem"
+          grep -q -- '-----BEGIN CERTIFICATE-----' "${out}/operator-ca.pem"
+          openssl x509 -in "${out}/operator-ca.pem" -noout
+          python3 - <<'PY'
+          import json, os
+          values = {
+              "fullnameOverride": "w3b431",
+              "image": {
+                  "repository": "batchb.local/w3/gpustack-operator",
+                  "digest": os.environ["OPERATOR_DIGEST"],
+                  "pullPolicy": "Never",
+              },
+              "deviceManager": {"enabled": False},
+              "storageAPI": {
+                  "enabled": True,
+                  "admissionRuntimeReady": True,
+                  "externalInstallOwnership": False,
+                  "releaseNamespace": os.environ["OPERATOR_NAMESPACE"],
+                  "caBundlePEM": open(".dist/wave3-operator/operator-ca.pem", encoding="utf-8").read(),
+                  "backendReader": {
+                      "url": os.environ["BACKEND_READER_URL"],
+                      "credentialSecretName": os.environ["OPERATOR_NAMESPACE"] + "-backend-reader",
+                      "credentialSecretKey": "api-key",
+                  },
+                  "probe": {"enabled": True},
+                  "unmounter": {"enabled": True},
+              },
+              "commonLabels": {"test.gpustack.ai/batch": "w3-431-b"},
+          }
+          with open(".dist/wave3-operator/install-values.json", "w", encoding="utf-8") as stream:
+              json.dump(values, stream, sort_keys=True, separators=(",", ":"))
+              stream.write("\n")
+          PY
+          helm template gpustack-operator deploy/gpustack-operator/chart \
+            --namespace "${OPERATOR_NAMESPACE}" \
+            --values "${out}/install-values.json" \
+            --show-only templates/storage-api/install-bundle.yaml \
+            >"${out}/storage-install-bundle.yaml"
+          [[ "$(grep -c '^# storage.gpustack.ai/trusted-install-v1: ' "${out}/storage-install-bundle.yaml")" -eq 1 ]]
+          cosign sign-blob --yes --bundle "${out}/storage-install-bundle.sigstore.json" "${out}/storage-install-bundle.yaml"
+          go run ./hack/storage-release-openapi -output "${out}/storage-openapi.json" -version "${EXACT_VERSION}"
+          tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
+            -cf - pkg/kubeclients/kubernetes/typed/storageintent \
+              pkg/kubeclients/applyconfiguration/storageintent \
+              pkg/kubeclients/informers/storageintent \
+              pkg/kubeclients/listers/storageintent | gzip -n >"${out}/storage-generated-client.tar.gz"
+          helm package deploy/gpustack-operator/chart --destination "${out}"
+          chart="$(find "${out}" -maxdepth 1 -type f -name 'gpustack-operator-*.tgz' -print)"
+          [[ -n "${chart}" && "$(printf '%s\n' "${chart}" | wc -l)" -eq 1 ]]
+          mv "${chart}" "${out}/gpustack-operator-chart.tgz"
+          python3 hack/wave3-release/operator-handoff.py \
+            --exact-version "${EXACT_VERSION}" \
+            --operator-commit "${OPERATOR_COMMIT}" \
+            --operator-image-ref "${OPERATOR_IMAGE_REF}" \
+            --namespace "${OPERATOR_NAMESPACE}" \
+            --backend-reader-url "${BACKEND_READER_URL}" \
+            --operator-oci-archive "${out}/gpustack-operator.oci.tar" \
+            --install-bundle "${out}/storage-install-bundle.yaml" \
+            --install-bundle-sigstore "${out}/storage-install-bundle.sigstore.json" \
+            --openapi "${out}/storage-openapi.json" \
+            --generated-client "${out}/storage-generated-client.tar.gz" \
+            --operator-chart "${out}/gpustack-operator-chart.tgz" \
+            --operator-ca "${out}/operator-ca.pem" \
+            --output "${out}/operator-handoff.json"
+
+      - name: Publish and sign immutable Operator handoff
+        env:
+          HANDOFF_REPOSITORY: ${{ inputs.handoff_repository }}
+        run: |
+          set -euo pipefail
+          out=.dist/wave3-operator
+          tag="${HANDOFF_REPOSITORY}:${EXACT_VERSION}-${OPERATOR_COMMIT:0:12}"
+          oras push "${tag}" \
+            --artifact-type application/vnd.krixvon.wave3.operator-handoff.v1 \
+            "${out}/operator-handoff.json:application/vnd.krixvon.wave3.operator-handoff.v1+json" \
+            "${out}/gpustack-operator.oci.tar:application/vnd.oci.image.layout.v1.tar" \
+            "${out}/storage-install-bundle.yaml:application/yaml" \
+            "${out}/storage-install-bundle.sigstore.json:application/vnd.dev.sigstore.bundle.v0.3+json" \
+            "${out}/storage-openapi.json:application/vnd.oai.openapi+json" \
+            "${out}/storage-generated-client.tar.gz:application/gzip" \
+            "${out}/gpustack-operator-chart.tgz:application/gzip" \
+            "${out}/operator-ca.pem:application/x-pem-file"
+          HANDOFF_DIGEST="$(oras manifest fetch --descriptor "${tag}" | jq -r .digest)"
+          [[ "${HANDOFF_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          HANDOFF_REF="${HANDOFF_REPOSITORY}@${HANDOFF_DIGEST}"
+          cosign sign --yes "${HANDOFF_REF}"
+          printf 'Operator image: `%s`\n\nOperator handoff: `%s`\n' "${OPERATOR_IMAGE_REF}" "${HANDOFF_REF}" >>"${GITHUB_STEP_SUMMARY}"
