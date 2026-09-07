@@ -2,6 +2,7 @@ package nodeprobe
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 )
 
 const maxActiveProbes = 1000
+
+var ErrFenceLifecycleBlocked = errors.New("node probe fence lifecycle blocked")
 
 type runnerVersion struct {
 	UID        string
@@ -61,6 +64,9 @@ func (s *Supervisor) Run(ctx context.Context, report func(string, Result)) error
 		cancel()
 		if result.Condition == NamespaceTainted {
 			return ErrMountNamespaceTainted
+		}
+		if result.Condition == FenceLifecycleBlocked {
+			return ErrFenceLifecycleBlocked
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -125,7 +131,10 @@ func (s *Supervisor) step(ctx context.Context, report func(string, Result)) Resu
 		switch {
 		case item.result.Condition == NamespaceTainted:
 			result = item.result
-		case result.Condition != NamespaceTainted && (item.result.Condition == Published || item.result.Condition == AlreadyObserved):
+		case item.result.Condition == FenceLifecycleBlocked && result.Condition != NamespaceTainted:
+			result = item.result
+		case result.Condition != NamespaceTainted && result.Condition != FenceLifecycleBlocked &&
+			(item.result.Condition == Published || item.result.Condition == AlreadyObserved):
 			result = item.result
 		case result.Condition == NotTargeted:
 			result = item.result

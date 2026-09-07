@@ -96,3 +96,14 @@ func TestSupervisorExitsWhenPrivateMountNamespaceCannotBeProvedClean(t *testing.
 		t.Fatalf("tainted namespace did not terminate supervisor: %v", err)
 	}
 }
+
+func TestSupervisorExitsWhenProbeFenceLifecycleCannotBeReconciled(t *testing.T) {
+	supervisor, _, _, _ := supervisorFixture(t)
+	supervisor.deps.Guard = guardFunc(func(context.Context, TargetKey, func(context.Context) Result) Result {
+		return Result{FenceLifecycleBlocked}
+	})
+	err := supervisor.Run(context.Background(), nil)
+	if !errors.Is(err, ErrFenceLifecycleBlocked) {
+		t.Fatalf("blocked probe fence lifecycle did not terminate supervisor: %v", err)
+	}
+}

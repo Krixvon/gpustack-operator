@@ -162,6 +162,25 @@ func MatchesCandidate(lease *coordination.Lease, key Key, owner Owner) bool {
 	return matches(lease, key, owner, false)
 }
 
+// StoredOwner reconstructs the only owner identity encoded by a persisted
+// probe fence. The caller must still read the Pod and Node directly before
+// classifying that owner as live or orphaned.
+func StoredOwner(lease *coordination.Lease, namespace, serviceAccount string) (Key, Owner, bool) {
+	key, err := Decode(lease)
+	if err != nil || len(lease.OwnerReferences) != 1 {
+		return Key{}, Owner{}, false
+	}
+	ref := lease.OwnerReferences[0]
+	owner := Owner{
+		Namespace: namespace, PodName: ref.Name, PodUID: string(ref.UID),
+		NodeName: key.NodeName, NodeUID: key.NodeUID, ServiceAccountName: serviceAccount,
+	}
+	if !MatchesStored(lease, key, owner) {
+		return Key{}, Owner{}, false
+	}
+	return key, owner, true
+}
+
 func matches(lease *coordination.Lease, key Key, owner Owner, stored bool) bool {
 	name, err := Name(key)
 	decoded, decodeErr := Decode(lease)

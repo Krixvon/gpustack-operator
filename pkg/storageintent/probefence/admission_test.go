@@ -3,6 +3,7 @@ package probefence
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apiserver/pkg/authentication/serviceaccount"
+	clienttesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	storage "gpustack.ai/gpustack/api/storageintent/v1alpha1"
@@ -113,6 +115,26 @@ func leaseDeleteRequest(t *testing.T, old *coordination.Lease) admission.Request
 	return req
 }
 
+func requestAs(req *admission.Request, owner Owner) {
+	req.UserInfo.Username = "system:serviceaccount:" + owner.Namespace + ":" + owner.ServiceAccountName
+	req.UserInfo.Extra = map[string]authentication.ExtraValue{
+		serviceaccount.PodNameKey:  {owner.PodName},
+		serviceaccount.PodUIDKey:   {owner.PodUID},
+		serviceaccount.NodeNameKey: {owner.NodeName},
+		serviceaccount.NodeUIDKey:  {owner.NodeUID},
+	}
+}
+
+func storedLeaseForOwner(t *testing.T, owner Owner) *coordination.Lease {
+	t.Helper()
+	lease, err := NewLease(testKey(), owner, meta.NewMicroTime(time.Date(2026, 9, 7, 12, 0, 1, 0, time.UTC)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease.UID, lease.ResourceVersion = "lease-uid", "lease-rv"
+	return lease
+}
+
 func TestAdmissionAllowsOnlyExactCreateAndRenewal(t *testing.T) {
 	handler, clients, lease := admissionFixture(t)
 	decoded, err := Decode(lease)
@@ -165,6 +187,90 @@ func TestAdmissionAllowsExactHolderCleanupAfterProbeAuthorityRotates(t *testing.
 	}
 	if response := handler.Handle(context.Background(), leaseDeleteRequest(t, lease)); !response.Allowed {
 		t.Fatal("authority rotation stranded exact holder Lease", response.Result)
+	}
+}
+
+func TestAdmissionAllowsReplacementPodToCleanOrphanedLease(t *testing.T) {
+	handler, clients, old := admissionFixture(t)
+	old.UID, old.ResourceVersion = "lease-uid", "lease-rv"
+	if _, err := clients.CoordinationV1().Leases("release-a").Create(context.Background(), old, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := clients.CoreV1().Pods("release-a").Delete(context.Background(), "probe-pod", meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	replacement := testOwner()
+	replacement.PodUID = "pod-uid-b"
+	if _, err := clients.CoreV1().Pods("release-a").Create(context.Background(), &core.Pod{
+		ObjectMeta: meta.ObjectMeta{Name: replacement.PodName, Namespace: replacement.Namespace, UID: types.UID(replacement.PodUID)},
+		Spec:       core.PodSpec{NodeName: replacement.NodeName, ServiceAccountName: replacement.ServiceAccountName},
+	}, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	req := leaseDeleteRequest(t, old)
+	requestAs(&req, replacement)
+	if response := handler.Handle(context.Background(), req); !response.Allowed {
+		t.Fatal("replacement Pod could not clean a same-name UID-mismatched fence", response.Result)
+	}
+}
+
+func TestAdmissionAllowsCurrentPodToCleanMissingOrDeletingOldOwner(t *testing.T) {
+	for _, scenario := range []string{"missing", "deleting"} {
+		t.Run(scenario, func(t *testing.T) {
+			handler, clients, _ := admissionFixture(t)
+			oldOwner := testOwner()
+			oldOwner.PodName, oldOwner.PodUID = "old-probe-pod", "old-probe-uid"
+			old := storedLeaseForOwner(t, oldOwner)
+			if _, err := clients.CoordinationV1().Leases("release-a").Create(context.Background(), old, meta.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "deleting" {
+				now := meta.Now()
+				if _, err := clients.CoreV1().Pods("release-a").Create(context.Background(), &core.Pod{
+					ObjectMeta: meta.ObjectMeta{
+						Name: oldOwner.PodName, Namespace: oldOwner.Namespace, UID: types.UID(oldOwner.PodUID), DeletionTimestamp: &now,
+					},
+					Spec: core.PodSpec{NodeName: oldOwner.NodeName, ServiceAccountName: oldOwner.ServiceAccountName},
+				}, meta.CreateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if response := handler.Handle(context.Background(), leaseDeleteRequest(t, old)); !response.Allowed {
+				t.Fatalf("current Pod could not clean %s old owner: %#v", scenario, response.Result)
+			}
+		})
+	}
+}
+
+func TestAdmissionRejectsCleanupWhileOldOwnerIsLiveOrUncertain(t *testing.T) {
+	for _, scenario := range []string{"live", "read error"} {
+		t.Run(scenario, func(t *testing.T) {
+			handler, clients, _ := admissionFixture(t)
+			oldOwner := testOwner()
+			oldOwner.PodName, oldOwner.PodUID = "old-probe-pod", "old-probe-uid"
+			old := storedLeaseForOwner(t, oldOwner)
+			if _, err := clients.CoordinationV1().Leases("release-a").Create(context.Background(), old, meta.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "live" {
+				if _, err := clients.CoreV1().Pods("release-a").Create(context.Background(), &core.Pod{
+					ObjectMeta: meta.ObjectMeta{Name: oldOwner.PodName, Namespace: oldOwner.Namespace, UID: types.UID(oldOwner.PodUID)},
+					Spec:       core.PodSpec{NodeName: oldOwner.NodeName, ServiceAccountName: oldOwner.ServiceAccountName},
+				}, meta.CreateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				clients.PrependReactor("get", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+					if action.(clienttesting.GetAction).GetName() == oldOwner.PodName {
+						return true, nil, errors.New("pod read failed")
+					}
+					return false, nil, nil
+				})
+			}
+			if response := handler.Handle(context.Background(), leaseDeleteRequest(t, old)); response.Allowed {
+				t.Fatalf("cleanup admitted while old owner was %s", scenario)
+			}
+		})
 	}
 }
 

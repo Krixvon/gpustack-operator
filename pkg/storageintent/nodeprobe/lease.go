@@ -2,6 +2,8 @@ package nodeprobe
 
 import (
 	"context"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,11 +28,17 @@ type LeaseGuard struct {
 	Clients  kubernetes.Interface
 	Identity Identity
 
-	mu             sync.Mutex
-	locks          map[string]*keyedLock
-	pendingCleanup map[string]*coordination.Lease
-	cleanupMu      sync.Mutex
+	mu      sync.Mutex
+	locks   map[string]*keyedLock
+	started sync.Once
+	ready   bool
 }
+
+const (
+	probeFencePageSize   int64 = 200
+	maxProbeFencePages   int   = 50
+	maxProbeFenceObjects int   = 10_000
+)
 
 func FenceName(key TargetKey) (string, error) {
 	name, err := probefence.Name(fenceKey(key))
@@ -44,8 +52,8 @@ func (g *LeaseGuard) WithTarget(ctx context.Context, key TargetKey, fn func(cont
 	if g == nil || g.Clients == nil || fn == nil || ctx.Err() != nil || !g.validIdentity() {
 		return Result{Unavailable}
 	}
-	if !g.cleanupPending(ctx) {
-		return Result{Unavailable}
+	if !g.processReady(ctx) {
+		return Result{FenceLifecycleBlocked}
 	}
 	name, err := FenceName(key)
 	if err != nil {
@@ -67,55 +75,120 @@ func (g *LeaseGuard) WithTarget(ctx context.Context, key TargetKey, fn func(cont
 	defer cancel()
 	current, err := g.Clients.CoordinationV1().Leases(g.Identity.ReleaseNamespace).Get(cleanup, name, meta.GetOptions{})
 	if err != nil || !sameFence(lease, current) {
-		g.rememberCleanup(lease)
-		return preserveTaint(result)
+		return lifecycleFailure(result)
 	}
 	if !g.release(cleanup, lease) {
-		g.rememberCleanup(lease)
-		return preserveTaint(result)
+		return lifecycleFailure(result)
 	}
 	return result
 }
 
-func preserveTaint(result Result) Result {
+func lifecycleFailure(result Result) Result {
 	if result.Condition == NamespaceTainted {
 		return result
 	}
-	return Result{Unavailable}
+	return Result{FenceLifecycleBlocked}
 }
 
-func (g *LeaseGuard) cleanupPending(ctx context.Context) bool {
-	g.cleanupMu.Lock()
-	defer g.cleanupMu.Unlock()
-	g.mu.Lock()
-	pending := make([]*coordination.Lease, 0, len(g.pendingCleanup))
-	for _, lease := range g.pendingCleanup {
-		pending = append(pending, lease.DeepCopy())
-	}
-	g.mu.Unlock()
-	if len(pending) == 0 {
-		return true
-	}
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	for _, lease := range pending {
-		if !g.release(cleanup, lease) {
+func (g *LeaseGuard) processReady(ctx context.Context) bool {
+	g.started.Do(func() {
+		startup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		g.ready = g.reconcile(startup)
+	})
+	return g.ready
+}
+
+func (g *LeaseGuard) reconcile(ctx context.Context) bool {
+	client := g.Clients.CoordinationV1().Leases(g.Identity.ReleaseNamespace)
+	version, token := "", ""
+	seenTokens, seenNames := make(map[string]bool), make(map[string]bool)
+	fences := make([]*coordination.Lease, 0)
+	total := 0
+	complete := false
+	for page := 0; page < maxProbeFencePages; page++ {
+		list, err := client.List(ctx, meta.ListOptions{Limit: probeFencePageSize, Continue: token})
+		if err != nil || list == nil || list.ResourceVersion == "" || len(list.Items) > int(probeFencePageSize) {
 			return false
 		}
-		g.mu.Lock()
-		delete(g.pendingCleanup, lease.Name)
-		g.mu.Unlock()
+		if page == 0 {
+			version = list.ResourceVersion
+		} else if list.ResourceVersion != version {
+			return false
+		}
+		total += len(list.Items)
+		if total > maxProbeFenceObjects {
+			return false
+		}
+		for index := range list.Items {
+			lease := &list.Items[index]
+			if lease.Namespace != g.Identity.ReleaseNamespace || lease.Name == "" || seenNames[lease.Name] {
+				return false
+			}
+			seenNames[lease.Name] = true
+			if strings.HasPrefix(lease.Name, "nfsprobe-") {
+				fences = append(fences, lease.DeepCopy())
+			}
+		}
+		if list.Continue == "" {
+			complete = true
+			break
+		}
+		if len(list.Items) == 0 || total == maxProbeFenceObjects || seenTokens[list.Continue] {
+			return false
+		}
+		seenTokens[list.Continue], token = true, list.Continue
+	}
+	if !complete {
+		return false
+	}
+	sort.Slice(fences, func(i, j int) bool { return fences[i].Name < fences[j].Name })
+	for _, listed := range fences {
+		key, owner, ok := probefence.StoredOwner(listed, g.Identity.ReleaseNamespace, g.Identity.ServiceAccountName)
+		if !ok {
+			return false
+		}
+		current, err := client.Get(ctx, listed.Name, meta.GetOptions{})
+		currentKey, currentOwner, currentOK := probefence.StoredOwner(current, g.Identity.ReleaseNamespace, g.Identity.ServiceAccountName)
+		if err != nil || !currentOK || currentKey != key || currentOwner != owner || !probefence.Same(listed, current) {
+			return false
+		}
+		orphan, ownerLive := g.classifyOwner(ctx, key, owner)
+		if !orphan && !ownerLive {
+			return false
+		}
+		self := owner.PodName == g.Identity.PodName && owner.PodUID == g.Identity.PodUID &&
+			owner.NodeName == g.Identity.NodeName && owner.NodeUID == g.Identity.NodeUID
+		if ownerLive && !self {
+			continue
+		}
+		if !g.release(ctx, current) {
+			return false
+		}
 	}
 	return true
 }
 
-func (g *LeaseGuard) rememberCleanup(lease *coordination.Lease) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.pendingCleanup == nil {
-		g.pendingCleanup = make(map[string]*coordination.Lease)
+func (g *LeaseGuard) classifyOwner(ctx context.Context, key probefence.Key, owner probefence.Owner) (orphan, live bool) {
+	pod, err := g.Clients.CoreV1().Pods(owner.Namespace).Get(ctx, owner.PodName, meta.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return true, false
 	}
-	g.pendingCleanup[lease.Name] = lease.DeepCopy()
+	if err != nil || pod == nil || pod.Name != owner.PodName || pod.Namespace != owner.Namespace {
+		return false, false
+	}
+	if string(pod.UID) != owner.PodUID || pod.DeletionTimestamp != nil {
+		return true, false
+	}
+	if pod.Spec.NodeName != owner.NodeName || pod.Spec.ServiceAccountName != owner.ServiceAccountName {
+		return false, false
+	}
+	node, err := g.Clients.CoreV1().Nodes().Get(ctx, owner.NodeName, meta.GetOptions{})
+	if err != nil || node == nil || node.Name != owner.NodeName || string(node.UID) != owner.NodeUID ||
+		node.DeletionTimestamp != nil || node.Labels[identityLabel] != key.NodePublicID {
+		return false, false
+	}
+	return false, true
 }
 
 func (g *LeaseGuard) release(ctx context.Context, lease *coordination.Lease) bool {

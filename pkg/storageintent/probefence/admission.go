@@ -86,7 +86,9 @@ func (h *Handler) Handle(ctx context.Context, req admission.Request) admission.R
 			return deny
 		}
 	case admissionv1.Delete:
-		old, _, ok := candidate(req.OldObject.Raw, req.Name, req.Namespace, owner, true)
+		old, key, oldOwner, ok := storedCandidate(
+			req.OldObject.Raw, req.Name, req.Namespace, h.config.ProbeServiceAccount,
+		)
 		if !ok || !h.currentOwner(ctx, owner, "") || !exactDeleteOptions(req.Options.Raw, old) {
 			return deny
 		}
@@ -94,10 +96,24 @@ func (h *Handler) Handle(ctx context.Context, req admission.Request) admission.R
 		if getErr != nil || !sameAPIObject(current, old) {
 			return deny
 		}
+		orphan, live := h.classifyStoredOwner(ctx, key, oldOwner)
+		if !orphan && (!live || oldOwner != owner) {
+			return deny
+		}
 	default:
 		return deny
 	}
 	return admission.Allowed("exact node probe Lease validated")
+}
+
+func storedCandidate(raw []byte, name, namespace, serviceAccount string) (*coordination.Lease, Key, Owner, bool) {
+	var lease coordination.Lease
+	if json.Unmarshal(raw, &lease) != nil || lease.APIVersion != coordination.SchemeGroupVersion.String() || lease.Kind != "Lease" ||
+		lease.Name != name || lease.Namespace != namespace {
+		return nil, Key{}, Owner{}, false
+	}
+	key, owner, ok := StoredOwner(&lease, namespace, serviceAccount)
+	return &lease, key, owner, ok
 }
 
 func candidate(raw []byte, name, namespace string, owner Owner, stored bool) (*coordination.Lease, Key, bool) {
@@ -169,6 +185,28 @@ func (h *Handler) currentOwner(ctx context.Context, owner Owner, nodePublicID st
 	pod, err := h.clients.CoreV1().Pods(owner.Namespace).Get(ctx, owner.PodName, meta.GetOptions{})
 	return err == nil && pod != nil && pod.DeletionTimestamp == nil && string(pod.UID) == owner.PodUID &&
 		pod.Spec.NodeName == owner.NodeName && pod.Spec.ServiceAccountName == owner.ServiceAccountName
+}
+
+func (h *Handler) classifyStoredOwner(ctx context.Context, key Key, owner Owner) (orphan, live bool) {
+	pod, err := h.clients.CoreV1().Pods(owner.Namespace).Get(ctx, owner.PodName, meta.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return true, false
+	}
+	if err != nil || pod == nil || pod.Name != owner.PodName || pod.Namespace != owner.Namespace {
+		return false, false
+	}
+	if string(pod.UID) != owner.PodUID || pod.DeletionTimestamp != nil {
+		return true, false
+	}
+	if pod.Spec.NodeName != owner.NodeName || pod.Spec.ServiceAccountName != owner.ServiceAccountName {
+		return false, false
+	}
+	node, err := h.clients.CoreV1().Nodes().Get(ctx, owner.NodeName, meta.GetOptions{})
+	if err != nil || node == nil || node.Name != owner.NodeName || string(node.UID) != owner.NodeUID ||
+		node.DeletionTimestamp != nil || node.Labels["storage.gpustack.ai/node-public-id"] != key.NodePublicID {
+		return false, false
+	}
+	return false, true
 }
 
 func matchesProbe(probe *storage.NFSReachabilityProbe, key Key) bool {

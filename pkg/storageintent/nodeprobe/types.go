@@ -66,19 +66,20 @@ const (
 type Condition string
 
 const (
-	Disabled          Condition = "disabled"
-	Unavailable       Condition = "unavailable"
-	NotTargeted       Condition = "not_targeted"
-	BacklogFull       Condition = "backlog_full"
-	QuotaFull         Condition = "quota_full"
-	AuthorityChanged  Condition = "authority_changed"
-	IntervalClosed    Condition = "interval_closed"
-	AlreadyObserved   Condition = "already_observed"
-	IntervalAttempted Condition = "interval_attempted"
-	Published         Condition = "published"
-	PublishFailed     Condition = "publish_failed"
-	Conflict          Condition = "conflict"
-	NamespaceTainted  Condition = "mount_namespace_tainted"
+	Disabled              Condition = "disabled"
+	Unavailable           Condition = "unavailable"
+	NotTargeted           Condition = "not_targeted"
+	BacklogFull           Condition = "backlog_full"
+	QuotaFull             Condition = "quota_full"
+	AuthorityChanged      Condition = "authority_changed"
+	IntervalClosed        Condition = "interval_closed"
+	AlreadyObserved       Condition = "already_observed"
+	IntervalAttempted     Condition = "interval_attempted"
+	Published             Condition = "published"
+	PublishFailed         Condition = "publish_failed"
+	Conflict              Condition = "conflict"
+	NamespaceTainted      Condition = "mount_namespace_tainted"
+	FenceLifecycleBlocked Condition = "fence_lifecycle_blocked"
 )
 
 // Result is a transport condition, never usable proof or placement permission.
