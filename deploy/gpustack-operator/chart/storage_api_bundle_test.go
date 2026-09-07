@@ -129,6 +129,8 @@ func TestStorageAPIBundleRendersExactExternalContract(t *testing.T) {
 		"count/nfsreachabilityobservations.storage.gpustack.ai: \"10000\"",
 		"name: v1.worker.gpustack.ai", "name: v1.gpustack.ai", "insecureSkipTLSVerify: false",
 		"name: nfs-observation.storage.gpustack.ai", "name: nfs-placement.storage.gpustack.ai",
+		"name: probe-leases.storage.gpustack.ai", "path: /validate-storage-gpustack-ai-probe-leases",
+		"request.name.startsWith('nfsprobe-')", "-storage-probe')",
 		"name: nfs-terminal-carriers.storage.gpustack.ai",
 		"path: /validate-storage-gpustack-ai-v1alpha1-nfsterminalcarriers",
 		"resources: [nfsdetachintents, \"nfsdetachintents/*\", nfsunmountreceipts, \"nfsunmountreceipts/*\"]",
@@ -142,6 +144,11 @@ func TestStorageAPIBundleRendersExactExternalContract(t *testing.T) {
 	if strings.Contains(output, "kind: Job") || strings.Contains(output, "name: cluster-admin") {
 		t.Fatal("external bundle introduced an in-cluster installer or cluster-admin")
 	}
+	probeWebhook := output[strings.Index(output, "name: probe-leases.storage.gpustack.ai"):]
+	probeWebhook = probeWebhook[:strings.Index(probeWebhook, "\n---")]
+	if !strings.Contains(probeWebhook, "operations: [\"*\"]") {
+		t.Fatal("probe Lease admission did not fail closed for every mutation")
+	}
 	if !strings.Contains(output, "--external-api-services") {
 		t.Fatal("runtime worker did not cede APIService ownership to the external bundle")
 	}
@@ -150,6 +157,7 @@ func TestStorageAPIBundleRendersExactExternalContract(t *testing.T) {
 		"--storage-placement-backend-url=https://backend.example",
 		"--storage-placement-backend-credential-file=/var/run/gpustack/storage-placement/backend-api-key",
 		"--storage-placement-backend-service-account=test-gpustack-operator-worker-storage-backend",
+		"--storage-placement-probe-service-account=test-gpustack-operator-worker-storage-probe",
 		"--storage-placement-receipt-service-account=test-gpustack-operator-worker-storage-unmounter",
 		"--storage-placement-operator-service-account=test-gpustack-operator-worker",
 		"--storage-placement-pod-namespace=$(KUBERNETES_POD_NAMESPACE)",
@@ -281,6 +289,7 @@ func TestStorageRuntimeRolesProvePositiveAndNegativeAuthorization(t *testing.T) 
 		{"test-gpustack-operator-worker-storage-probe", "storage.gpustack.ai", "nfsreachabilityobservations", "list", true},
 		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "create", true},
 		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "update", true},
+		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "list", false},
 		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "patch", false},
 		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "delete", false},
 		{"test-gpustack-operator-worker-storage-probe", "storage.gpustack.ai", "nfsreachabilityobservations", "delete", false},

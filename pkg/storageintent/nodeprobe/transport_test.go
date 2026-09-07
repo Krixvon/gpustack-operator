@@ -76,7 +76,7 @@ func TestBoundedPaginationAndReadbackFailures(t *testing.T) {
 			case "global-full":
 				want = QuotaFull
 			}
-			if got := r.capacity(context.Background(), TargetKey{"policy-a", "cluster-a", "node-public-a"}); got != want {
+			if got := r.capacity(context.Background(), TargetKey{PolicyPublicID: "policy-a", ClusterPublicID: "cluster-a", NodePublicID: "node-public-a"}); got != want {
 				t.Fatalf("got %s want %s", got, want)
 			}
 			if pages > 100 {

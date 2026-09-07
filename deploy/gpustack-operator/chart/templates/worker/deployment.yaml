@@ -75,6 +75,7 @@ spec:
             - {{ printf "--storage-placement-backend-url=%s" (required "storageAPI.backendReader.url is required" .Values.storageAPI.backendReader.url) | quote }}
             - --storage-placement-backend-credential-file=/var/run/gpustack/storage-placement/backend-api-key
             - {{ printf "--storage-placement-backend-service-account=%s-storage-backend" $workerName | quote }}
+            - {{ printf "--storage-placement-probe-service-account=%s-storage-probe" $workerName | quote }}
             - {{ printf "--storage-placement-receipt-service-account=%s-storage-unmounter" $workerName | quote }}
             - {{ printf "--storage-placement-operator-service-account=%s" $workerName | quote }}
             - --storage-placement-pod-namespace=$(KUBERNETES_POD_NAMESPACE)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -13,6 +14,10 @@ import (
 )
 
 const cleanupReserve = 2 * time.Second
+
+// ErrMountNamespaceTainted means a mount may still exist and the process must
+// terminate so the private container mount namespace is destroyed.
+var ErrMountNamespaceTainted = errors.New("node probe mount namespace tainted")
 
 var mountOptionPattern = regexp.MustCompile(`^[A-Za-z0-9_.:+-]+(?:=[A-Za-z0-9_./:+-]+)?$`)
 
@@ -101,15 +106,23 @@ func (e *MountExecutor) Check(ctx context.Context, endpoint Endpoint) (Outcome, 
 	cancel()
 	mounted, inspectErr := e.Inspector.Mounted(target)
 	if inspectErr != nil {
+		if cleanupErr := e.cleanup(ctx, deadline, target); cleanupErr != nil {
+			return "", cleanupErr
+		}
 		return "", errUnavailable
 	}
 	if mountErr != nil {
-		if mounted && e.cleanup(ctx, deadline, target) != nil {
-			return "", errUnavailable
+		if mounted {
+			if cleanupErr := e.cleanup(ctx, deadline, target); cleanupErr != nil {
+				return "", cleanupErr
+			}
 		}
 		return processOutcome(workErr, mountErr)
 	}
 	if !mounted {
+		if cleanupErr := e.cleanup(ctx, deadline, target); cleanupErr != nil {
+			return "", cleanupErr
+		}
 		return "", errUnavailable
 	}
 
@@ -119,7 +132,7 @@ func (e *MountExecutor) Check(ctx context.Context, endpoint Endpoint) (Outcome, 
 	cancel()
 	cleanupErr := e.cleanup(ctx, deadline, target)
 	if cleanupErr != nil {
-		return "", errUnavailable
+		return "", cleanupErr
 	}
 	if readErr != nil {
 		return processOutcome(workErr, readErr)
@@ -130,7 +143,7 @@ func (e *MountExecutor) Check(ctx context.Context, endpoint Endpoint) (Outcome, 
 func (e *MountExecutor) cleanup(parent context.Context, deadline time.Time, target string) error {
 	remaining := time.Until(deadline)
 	if remaining <= 0 {
-		return errUnavailable
+		return ErrMountNamespaceTainted
 	}
 	if remaining > cleanupReserve {
 		remaining = cleanupReserve
@@ -145,17 +158,15 @@ func (e *MountExecutor) cleanup(parent context.Context, deadline time.Time, targ
 	_ = e.Runner.Run(normal, "/usr/bin/umount", "--no-canonicalize", "--", target)
 	stopNormal()
 	mounted, inspectErr := e.Inspector.Mounted(target)
-	if inspectErr != nil {
-		return errUnavailable
-	}
-	if mounted {
+	if inspectErr != nil || mounted {
 		// The mount lives only in this container namespace. Lazy detach is the
 		// bounded last resort after a normal unmount cannot finish; no evidence
-		// is published unless mountinfo then proves the target disappeared.
+		// is published unless mountinfo then proves the target disappeared. If
+		// mountinfo itself is broken, attempting lazy detach is still mandatory.
 		_ = e.Runner.Run(cleanup, "/usr/bin/umount", "--lazy", "--no-canonicalize", "--", target)
 		mounted, inspectErr = e.Inspector.Mounted(target)
 		if inspectErr != nil || mounted {
-			return errUnavailable
+			return ErrMountNamespaceTainted
 		}
 	}
 	// An interrupted umount can report failure after the kernel detached it.
@@ -199,5 +210,21 @@ func mountInput(endpoint Endpoint) (string, string, error) {
 	// The final values cannot be relaxed by PVT options. soft/timeo/retrans bound
 	// an otherwise uninterruptible NFS read; nolock avoids a side daemon for v3.
 	options = append(options, "ro", "nosuid", "nodev", "noexec", "soft", "timeo=10", "retrans=1", "nolock")
-	return endpoint.Server + ":" + endpoint.Share, strings.Join(options, ","), nil
+	share := endpoint.Share
+	if endpoint.SubDirectory != nil {
+		subdir := *endpoint.SubDirectory
+		// A template is not a concrete directory until a PVC/PV binding exists.
+		// This cluster-wide probe has no such binding and must stay unavailable
+		// instead of testing the export root or a literal template string.
+		if path.IsAbs(subdir) || path.Clean(subdir) != subdir || subdir == "." || strings.Contains(subdir, "${") {
+			return "", "", errUnavailable
+		}
+		for _, component := range strings.Split(subdir, "/") {
+			if component == "" || component == "." || component == ".." {
+				return "", "", errUnavailable
+			}
+		}
+		share = path.Join(share, subdir)
+	}
+	return endpoint.Server + ":" + share, strings.Join(options, ","), nil
 }

@@ -31,11 +31,21 @@ func fencedClient() *kubefake.Clientset {
 	return client
 }
 
+func completeTargetKey() TargetKey {
+	return TargetKey{
+		ProbeName: "probe-a", ProbeUID: "probe-uid-a", ProbeGeneration: 2,
+		PolicyPublicID: "policy-a", PolicyRevision: 3, ClusterPublicID: "cluster-a",
+		PersistentVolumeTypeRef: "pvt-a", EndpointFingerprint: "sha256:endpoint",
+		NodePublicID: "node-public-a", NodeName: "node-a", NodeUID: "node-uid-a",
+		IntervalStartedAt: "2026-09-07T12:00:00Z",
+	}
+}
+
 func TestLeaseGuardOwnsDeterministicImmutableFenceThroughCallback(t *testing.T) {
 	client := fencedClient()
 	identity := guardIdentity("pod-uid-a")
 	guard := &LeaseGuard{Clients: client, Identity: identity}
-	key := TargetKey{PolicyPublicID: "policy-a", ClusterPublicID: "cluster-a", NodePublicID: "node-public-a"}
+	key := completeTargetKey()
 	name, err := FenceName(key)
 	if err != nil || len(name) != 61 || !strings.HasPrefix(name, "nfsprobe-") {
 		t.Fatalf("name=%q err=%v", name, err)
@@ -74,7 +84,7 @@ func TestLeaseGuardOwnsDeterministicImmutableFenceThroughCallback(t *testing.T) 
 
 func TestLeaseGuardRejectsReplacementPodAndChangedFence(t *testing.T) {
 	client := fencedClient()
-	key := TargetKey{PolicyPublicID: "policy-a", ClusterPublicID: "cluster-a", NodePublicID: "node-public-a"}
+	key := completeTargetKey()
 	owner := &LeaseGuard{Clients: client, Identity: guardIdentity("pod-uid-a")}
 	requireCondition(t, owner.WithTarget(context.Background(), key, func(context.Context) Result { return Result{Published} }), Published)
 
@@ -105,15 +115,25 @@ func TestLeaseGuardRejectsReplacementPodAndChangedFence(t *testing.T) {
 }
 
 func TestFenceNameBindsCompleteTargetKey(t *testing.T) {
-	base := TargetKey{"policy-a", "cluster-a", "node-a"}
+	base := completeTargetKey()
 	name, err := FenceName(base)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, other := range []TargetKey{{"policy-b", "cluster-a", "node-a"}, {"policy-a", "cluster-b", "node-a"}, {"policy-a", "cluster-a", "node-b"}} {
-		got, err := FenceName(other)
-		if err != nil || got == name {
-			t.Fatalf("key %#v name=%q err=%v", other, got, err)
+	mutations := []func(*TargetKey){
+		func(k *TargetKey) { k.ProbeName = "probe-b" }, func(k *TargetKey) { k.ProbeUID = "probe-uid-b" }, func(k *TargetKey) { k.ProbeGeneration++ },
+		func(k *TargetKey) { k.PolicyPublicID = "policy-b" }, func(k *TargetKey) { k.PolicyRevision++ },
+		func(k *TargetKey) { k.ClusterPublicID = "cluster-b" }, func(k *TargetKey) { k.PersistentVolumeTypeRef = "pvt-b" },
+		func(k *TargetKey) { k.EndpointFingerprint = "sha256:other" }, func(k *TargetKey) { k.NodePublicID = "node-public-b" },
+		func(k *TargetKey) { k.NodeName = "node-b" }, func(k *TargetKey) { k.NodeUID = "node-uid-b" },
+		func(k *TargetKey) { k.IntervalStartedAt = "2026-09-07T12:01:00Z" },
+	}
+	for _, mutate := range mutations {
+		other := base
+		mutate(&other)
+		got, otherErr := FenceName(other)
+		if otherErr != nil || got == name {
+			t.Fatalf("key %#v name=%q err=%v", other, got, otherErr)
 		}
 	}
 }

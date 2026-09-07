@@ -57,8 +57,11 @@ func (s *Supervisor) Run(ctx context.Context, report func(string, Result)) error
 			return err
 		}
 		cycle, cancel := context.WithTimeout(ctx, 55*time.Second)
-		s.step(cycle, report)
+		result := s.step(cycle, report)
 		cancel()
+		if result.Condition == NamespaceTainted {
+			return ErrMountNamespaceTainted
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -119,9 +122,12 @@ func (s *Supervisor) step(ctx context.Context, report func(string, Result)) Resu
 		if report != nil {
 			report(item.name, item.result)
 		}
-		if item.result.Condition == Published || item.result.Condition == AlreadyObserved {
+		switch {
+		case item.result.Condition == NamespaceTainted:
 			result = item.result
-		} else if result.Condition == NotTargeted {
+		case result.Condition != NamespaceTainted && (item.result.Condition == Published || item.result.Condition == AlreadyObserved):
+			result = item.result
+		case result.Condition == NotTargeted:
 			result = item.result
 		}
 	}

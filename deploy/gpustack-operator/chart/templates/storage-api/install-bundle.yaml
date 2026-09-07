@@ -162,6 +162,34 @@ webhooks:
           request.name.startsWith('nfsplace-') ||
           (request.operation == 'CREATE' && has(object.metadata.generateName) && object.metadata.generateName.startsWith('nfsplace-')) ||
           (request.namespace == '{{ $releaseNamespace }}' && request.name == '{{ .Values.storageAPI.leaderLeaseName }}')
+  - name: probe-leases.storage.gpustack.ai
+    admissionReviewVersions: [v1]
+    failurePolicy: Fail
+    matchPolicy: Exact
+    sideEffects: None
+    timeoutSeconds: 5
+    clientConfig:
+      caBundle: {{ $ca | b64enc }}
+      service:
+        name: {{ include "gpustack-operator.worker.fullname" . }}
+        namespace: {{ include "gpustack-operator.namespace" . }}
+        path: /validate-storage-gpustack-ai-probe-leases
+        port: 443
+    rules:
+      - operations: ["*"]
+        apiGroups: [coordination.k8s.io]
+        apiVersions: [v1]
+        resources: [leases, "leases/*"]
+        scope: Namespaced
+    matchConditions:
+      # CREATE cannot be restricted by RBAC resourceNames. Match every Lease
+      # mutation by the dedicated probe SA, plus every protected name, so its
+      # namespaced create/update verbs cannot become an arbitrary-Lease bypass.
+      - name: protected-probe-lease-or-identity
+        expression: >-
+          request.namespace == '{{ $releaseNamespace }}' &&
+          (request.name.startsWith('nfsprobe-') ||
+           request.userInfo.username == 'system:serviceaccount:{{ $releaseNamespace }}:{{ include "gpustack-operator.worker.fullname" . }}-storage-probe')
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration

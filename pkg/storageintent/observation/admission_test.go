@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	admissionv1 "k8s.io/api/admission/v1"
 	admreg "k8s.io/api/admissionregistration/v1"
@@ -25,6 +26,7 @@ import (
 
 	storage "gpustack.ai/gpustack/api/storageintent/v1alpha1"
 	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes/fake"
+	"gpustack.ai/gpustack/pkg/storageintent/probefence"
 )
 
 const otherIdentity = "other"
@@ -82,6 +84,7 @@ func requestFor(t *testing.T, body map[string]any) admission.Request {
 		Operation: admissionv1.Create, UserInfo: authenticationv1.UserInfo{
 			Username: fixtureConfig().ProbeServiceAccount.username(),
 			Extra: map[string]authenticationv1.ExtraValue{
+				serviceaccount.PodNameKey: {"probe-pod"}, serviceaccount.PodUIDKey: {"pod-uid-a"},
 				serviceaccount.NodeNameKey: {"node-a"}, serviceaccount.NodeUIDKey: {"node-uid-a"},
 			},
 		},
@@ -92,7 +95,32 @@ func requestFor(t *testing.T, body map[string]any) admission.Request {
 func fixtureHandler(t *testing.T) (*Handler, *fake.Clientset) {
 	t.Helper()
 	probe, node := fixtureAuthority()
-	clients := fake.NewClientset(probe, node)
+	return fixtureHandlerWithAuthority(t, probe, node)
+}
+
+func fixtureHandlerWithAuthority(t *testing.T, probe *storage.NFSReachabilityProbe, node *corev1.Node) (*Handler, *fake.Clientset) {
+	t.Helper()
+	key := probefence.Key{
+		ProbeName: "probe-a", ProbeUID: "probe-uid-a", ProbeGeneration: 2,
+		PolicyPublicID: "policy-a", PolicyRevision: 3, ClusterPublicID: "cluster-a",
+		PersistentVolumeTypeRef: "nfs-a", EndpointFingerprint: "fingerprint-a",
+		NodePublicID: "node-public-a", NodeName: "node-a", NodeUID: "node-uid-a",
+		IntervalStartedAt: "2026-09-06T12:00:00Z",
+	}
+	owner := probefence.Owner{
+		Namespace: "release-a", PodName: "probe-pod", PodUID: "pod-uid-a", NodeName: "node-a", NodeUID: "node-uid-a",
+		ServiceAccountName: "probe",
+	}
+	lease, err := probefence.NewLease(key, owner, meta.NewMicroTime(time.Date(2026, 9, 6, 12, 0, 1, 0, time.UTC)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease.UID, lease.ResourceVersion = "lease-uid", "lease-rv"
+	pod := &corev1.Pod{
+		ObjectMeta: meta.ObjectMeta{Name: owner.PodName, Namespace: owner.Namespace, UID: types.UID(owner.PodUID)},
+		Spec:       corev1.PodSpec{NodeName: owner.NodeName, ServiceAccountName: owner.ServiceAccountName},
+	}
+	clients := fake.NewClientset(probe, node, lease, pod)
 	h, err := NewHandler(fixtureConfig(), clients)
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +144,9 @@ func TestAdmissionOperationIdentityAndNamespace(t *testing.T) {
 		}, false},
 		{"anonymous", func(r *admission.Request) { r.UserInfo = authenticationv1.UserInfo{} }, false},
 		{"missing node-bound token", func(r *admission.Request) { r.UserInfo.Extra = nil }, false},
+		{"missing Pod-bound token", func(r *admission.Request) {
+			delete(r.UserInfo.Extra, serviceaccount.PodUIDKey)
+		}, false},
 		{"foreign node-bound name", func(r *admission.Request) { r.UserInfo.Extra[serviceaccount.NodeNameKey] = []string{"other"} }, false},
 		{"foreign node-bound UID", func(r *admission.Request) { r.UserInfo.Extra[serviceaccount.NodeUIDKey] = []string{"other"} }, false},
 		{"ambiguous node-bound token", func(r *admission.Request) {
@@ -276,16 +307,13 @@ func TestAdmissionCurrentProbeAndNodeBinding(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			probe, node := fixtureAuthority()
 			tc.change(probe, node)
-			h, err := NewHandler(fixtureConfig(), fake.NewClientset(probe, node))
-			if err != nil {
-				t.Fatal(err)
-			}
+			h, _ := fixtureHandlerWithAuthority(t, probe, node)
 			if h.Handle(context.Background(), requestFor(t, fixtureBody())).Allowed {
 				t.Fatal("accepted stale authority")
 			}
 		})
 	}
-	for _, resource := range []string{"nfsreachabilityprobes", "nodes"} {
+	for _, resource := range []string{"nfsreachabilityprobes", "nodes", "leases", "pods"} {
 		t.Run(resource+" API failure", func(t *testing.T) {
 			h, clients := fixtureHandler(t)
 			clients.PrependReactor("get", resource, func(clienttesting.Action) (bool, runtime.Object, error) {
@@ -294,6 +322,47 @@ func TestAdmissionCurrentProbeAndNodeBinding(t *testing.T) {
 			response := h.Handle(context.Background(), requestFor(t, fixtureBody()))
 			if response.Allowed || bytes.Contains(mustJSON(t, response), []byte("secret")) {
 				t.Fatal("API failure did not safely fail closed")
+			}
+		})
+	}
+}
+
+func TestAdmissionRequiresExactCurrentProbeLeaseAndLiveOwnerPod(t *testing.T) {
+	for _, scenario := range []string{"missing Lease", "changed holder", "missing owner Pod"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, clients := fixtureHandler(t)
+			key := probefence.Key{
+				ProbeName: "probe-a", ProbeUID: "probe-uid-a", ProbeGeneration: 2,
+				PolicyPublicID: "policy-a", PolicyRevision: 3, ClusterPublicID: "cluster-a",
+				PersistentVolumeTypeRef: "nfs-a", EndpointFingerprint: "fingerprint-a",
+				NodePublicID: "node-public-a", NodeName: "node-a", NodeUID: "node-uid-a",
+				IntervalStartedAt: "2026-09-06T12:00:00Z",
+			}
+			name, err := probefence.Name(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "missing Lease":
+				if err := clients.CoordinationV1().Leases("release-a").Delete(context.Background(), name, meta.DeleteOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			case "changed holder":
+				lease, getErr := clients.CoordinationV1().Leases("release-a").Get(context.Background(), name, meta.GetOptions{})
+				if getErr != nil {
+					t.Fatal(getErr)
+				}
+				lease.Spec.HolderIdentity = ptr.To("storage-probe/foreign")
+				if _, err = clients.CoordinationV1().Leases("release-a").Update(context.Background(), lease, meta.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			case "missing owner Pod":
+				if err := clients.CoreV1().Pods("release-a").Delete(context.Background(), "probe-pod", meta.DeleteOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if response := h.Handle(context.Background(), requestFor(t, fixtureBody())); response.Allowed {
+				t.Fatal("Observation admitted without exact live probe fence")
 			}
 		})
 	}
@@ -315,12 +384,16 @@ func TestAdmissionDirectReadOptionsAndHTTPReview(t *testing.T) {
 		t.Fatalf("bad HTTP review: %s", response.Body)
 	}
 	actions := clients.Actions()
-	if len(actions) != 2 {
-		t.Fatalf("want exactly two direct reads, got %v", actions)
+	if len(actions) != 4 {
+		t.Fatalf("want exactly four direct reads, got %v", actions)
 	}
-	for i, resource := range []string{"nfsreachabilityprobes", "nodes"} {
+	for i, resource := range []string{"nfsreachabilityprobes", "nodes", "leases", "pods"} {
 		action, ok := actions[i].(clienttesting.GetActionImpl)
-		if !ok || action.GetVerb() != "get" || action.GetResource().Resource != resource || action.GetNamespace() != "" || action.GetGetOptions().ResourceVersion != "" {
+		expectedNamespace := ""
+		if resource == "leases" || resource == "pods" {
+			expectedNamespace = "release-a"
+		}
+		if !ok || action.GetVerb() != "get" || action.GetResource().Resource != resource || action.GetNamespace() != expectedNamespace || action.GetGetOptions().ResourceVersion != "" {
 			t.Fatalf("non-current/non-cluster direct read: %#v", actions[i])
 		}
 	}

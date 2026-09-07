@@ -85,3 +85,14 @@ func TestSupervisorPreservesExactSixtySecondAlignment(t *testing.T) {
 		t.Fatalf("waits=%v calls=%d err=%v", clock.waits, *calls, err)
 	}
 }
+
+func TestSupervisorExitsWhenPrivateMountNamespaceCannotBeProvedClean(t *testing.T) {
+	supervisor, _, _, _ := supervisorFixture(t)
+	supervisor.deps.Executor = checkFunc(func(context.Context, Endpoint) (Outcome, error) {
+		return "", ErrMountNamespaceTainted
+	})
+	err := supervisor.Run(context.Background(), nil)
+	if !errors.Is(err, ErrMountNamespaceTainted) {
+		t.Fatalf("tainted namespace did not terminate supervisor: %v", err)
+	}
+}

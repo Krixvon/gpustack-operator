@@ -13,6 +13,7 @@ import (
 
 	storage "gpustack.ai/gpustack/api/storageintent/v1alpha1"
 	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes"
+	"gpustack.ai/gpustack/pkg/storageintent/probefence"
 )
 
 const (
@@ -129,7 +130,8 @@ func (h *Handler) Handle(ctx context.Context, req admission.Request) admission.R
 		return deny
 	}
 	spec, err := decodeSpec(obj["spec"])
-	if err != nil || validateTimes(spec, created) != nil || !nodeBoundCaller(req, spec.Node) {
+	owner, ownerOK := nodeBoundCaller(req, h.config, spec.Node)
+	if err != nil || validateTimes(spec, created) != nil || !ownerOK {
 		return deny
 	}
 	name, err := CanonicalName(spec.ProbeRef.UID, spec.ProbeRef.Generation, spec.Node.PublicID, spec.IntervalStartedAt)
@@ -145,13 +147,50 @@ func (h *Handler) Handle(ctx context.Context, req admission.Request) admission.R
 	if err != nil || !matchesNode(node, spec.Node) {
 		return deny
 	}
+	key := probefence.Key{
+		ProbeName: spec.ProbeRef.Name, ProbeUID: spec.ProbeRef.UID, ProbeGeneration: spec.ProbeRef.Generation,
+		PolicyPublicID: spec.PolicyRef.PublicID, PolicyRevision: spec.PolicyRef.Revision,
+		ClusterPublicID: spec.ClusterPublicID, PersistentVolumeTypeRef: probe.Spec.PersistentVolumeTypeRef.Name,
+		EndpointFingerprint: spec.EndpointFingerprint, NodePublicID: spec.Node.PublicID, NodeName: spec.Node.Name,
+		NodeUID: spec.Node.UID, IntervalStartedAt: spec.IntervalStartedAt,
+	}
+	leaseName, err := probefence.Name(key)
+	if err != nil {
+		return deny
+	}
+	lease, err := h.clients.CoordinationV1().Leases(h.config.ReleaseNamespace).Get(ctx, leaseName, meta.GetOptions{})
+	if err != nil || !probefence.MatchesStored(lease, key, owner) {
+		return deny
+	}
+	pod, err := h.clients.CoreV1().Pods(owner.Namespace).Get(ctx, owner.PodName, meta.GetOptions{})
+	if err != nil || pod == nil || pod.DeletionTimestamp != nil || string(pod.UID) != owner.PodUID ||
+		pod.Spec.NodeName != owner.NodeName || pod.Spec.ServiceAccountName != owner.ServiceAccountName {
+		return deny
+	}
 	return admission.Allowed("create-only evidence validated; not placement authority")
 }
 
-func nodeBoundCaller(req admission.Request, node storage.NFSObservedNode) bool {
-	names := req.UserInfo.Extra[serviceaccount.NodeNameKey]
-	uids := req.UserInfo.Extra[serviceaccount.NodeUIDKey]
-	return len(names) == 1 && len(uids) == 1 && names[0] == node.Name && uids[0] == node.UID
+func nodeBoundCaller(req admission.Request, config Config, node storage.NFSObservedNode) (probefence.Owner, bool) {
+	one := func(key string) (string, bool) {
+		values := req.UserInfo.Extra[key]
+		return first(values), len(values) == 1 && first(values) != ""
+	}
+	podName, podNameOK := one(serviceaccount.PodNameKey)
+	podUID, podUIDOK := one(serviceaccount.PodUIDKey)
+	nodeName, nodeNameOK := one(serviceaccount.NodeNameKey)
+	nodeUID, nodeUIDOK := one(serviceaccount.NodeUIDKey)
+	owner := probefence.Owner{
+		Namespace: config.ReleaseNamespace, PodName: podName, PodUID: podUID,
+		NodeName: nodeName, NodeUID: nodeUID, ServiceAccountName: config.ProbeServiceAccount.Name,
+	}
+	return owner, podNameOK && podUIDOK && nodeNameOK && nodeUIDOK && nodeName == node.Name && nodeUID == node.UID
+}
+
+func first(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return values[0]
 }
 
 func (h *Handler) matches(req admission.Request) bool {

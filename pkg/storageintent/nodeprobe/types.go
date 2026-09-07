@@ -24,12 +24,21 @@ type Config struct {
 	Identity Identity
 }
 
-// TargetKey deliberately excludes generation: replacement must not bypass the
-// ten outstanding objects for the same policy/cluster/public-node target.
+// TargetKey is the complete operation fence. Capacity intentionally groups a
+// subset of these fields so replacing a Probe cannot bypass its backlog.
 type TargetKey struct {
-	PolicyPublicID  string
-	ClusterPublicID string
-	NodePublicID    string
+	ProbeName               string
+	ProbeUID                string
+	ProbeGeneration         int64
+	PolicyPublicID          string
+	PolicyRevision          int64
+	ClusterPublicID         string
+	PersistentVolumeTypeRef string
+	EndpointFingerprint     string
+	NodePublicID            string
+	NodeName                string
+	NodeUID                 string
+	IntervalStartedAt       string
 }
 
 // TargetGuard must enforce cross-replica exclusion through the complete callback,
@@ -69,6 +78,7 @@ const (
 	Published         Condition = "published"
 	PublishFailed     Condition = "publish_failed"
 	Conflict          Condition = "conflict"
+	NamespaceTainted  Condition = "mount_namespace_tainted"
 )
 
 // Result is a transport condition, never usable proof or placement permission.

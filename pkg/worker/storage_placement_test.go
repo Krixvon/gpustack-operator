@@ -9,6 +9,7 @@ import (
 
 	fixture "gpustack.ai/gpustack/internal/storageplacementtest"
 	"gpustack.ai/gpustack/pkg/manager"
+	"gpustack.ai/gpustack/pkg/storageintent/observation"
 	"gpustack.ai/gpustack/pkg/storageintent/placementadmission"
 	"gpustack.ai/gpustack/pkg/storageintent/terminaladmission"
 )
@@ -32,6 +33,7 @@ func TestStoragePlacementDefaultOffAndRequiredComposition(t *testing.T) {
 			Namespace: "backend",
 			Name:      "publisher",
 		},
+		ProbeServiceAccount:    observation.ServiceAccount{Namespace: "release", Name: "probe"},
 		ReceiptServiceAccount:  terminaladmission.ServiceAccount{Namespace: "release", Name: "unmounter"},
 		OperatorServiceAccount: placementadmission.ServiceAccount{Namespace: "operator-system", Name: "operator"},
 		TerminalClient:         dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
@@ -52,7 +54,7 @@ func TestStoragePlacementDefaultOffAndRequiredComposition(t *testing.T) {
 		},
 	}
 	s, err := newStoragePlacementRuntime(c, m)
-	if err != nil || s == nil || s.gate == nil || s.ack == nil || s.leases == nil || s.pods == nil || s.snapshots == nil || s.terminals == nil {
+	if err != nil || s == nil || s.gate == nil || s.ack == nil || s.leases == nil || s.pods == nil || s.snapshots == nil || s.observations == nil || s.probeLeases == nil || s.terminals == nil {
 		t.Fatal("incomplete composition", err)
 	}
 	m.PodUIDLeaderIdentity = nil

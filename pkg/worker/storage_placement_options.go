@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"gpustack.ai/gpustack/pkg/manager"
+	"gpustack.ai/gpustack/pkg/storageintent/observation"
 	"gpustack.ai/gpustack/pkg/storageintent/placementadmission"
 	"gpustack.ai/gpustack/pkg/storageintent/placementread"
 	"gpustack.ai/gpustack/pkg/storageintent/terminaladmission"
@@ -22,10 +23,10 @@ const storageBackendCredentialMaxBytes = 4096
 // storagePlacementOptions is a process-owned bootstrap seam. The API key is
 // mounted from a Secret and never appears in argv or an API object.
 type storagePlacementOptions struct {
-	enabled                                               bool
-	releaseNamespace, backendURL, backendCredentialFile   string
-	backendServiceAccount, receiptServiceAccount          string
-	podNamespace, podName, podUID, operatorServiceAccount string
+	enabled                                                           bool
+	releaseNamespace, backendURL, backendCredentialFile               string
+	backendServiceAccount, probeServiceAccount, receiptServiceAccount string
+	podNamespace, podName, podUID, operatorServiceAccount             string
 }
 
 func (o *storagePlacementOptions) addFlags(fs *pflag.FlagSet) {
@@ -34,6 +35,7 @@ func (o *storagePlacementOptions) addFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.backendURL, "storage-placement-backend-url", "", "trusted HTTPS Backend origin")
 	fs.StringVar(&o.backendCredentialFile, "storage-placement-backend-credential-file", "", "absolute path to the Backend API key")
 	fs.StringVar(&o.backendServiceAccount, "storage-placement-backend-service-account", "", "dedicated Backend publisher ServiceAccount name")
+	fs.StringVar(&o.probeServiceAccount, "storage-placement-probe-service-account", "", "dedicated node probe ServiceAccount name")
 	fs.StringVar(&o.receiptServiceAccount, "storage-placement-receipt-service-account", "", "dedicated receipt producer ServiceAccount name")
 	fs.StringVar(&o.podNamespace, "storage-placement-pod-namespace", "", "trusted downward-API operator Pod namespace")
 	fs.StringVar(&o.podName, "storage-placement-pod-name", "", "trusted downward-API operator Pod name")
@@ -45,12 +47,20 @@ func (o *storagePlacementOptions) validate() error {
 	if !o.enabled {
 		return nil
 	}
-	if len(validation.IsDNS1123Label(o.releaseNamespace)) != 0 || len(validation.IsDNS1123Subdomain(o.backendServiceAccount)) != 0 ||
-		len(validation.IsDNS1123Subdomain(o.receiptServiceAccount)) != 0 || len(validation.IsDNS1123Label(o.podNamespace)) != 0 ||
+	if len(validation.IsDNS1123Label(o.releaseNamespace)) != 0 ||
+		len(validation.IsDNS1123Subdomain(o.backendServiceAccount)) != 0 ||
+		len(validation.IsDNS1123Subdomain(o.probeServiceAccount)) != 0 ||
+		len(validation.IsDNS1123Subdomain(o.receiptServiceAccount)) != 0 ||
+		len(validation.IsDNS1123Label(o.podNamespace)) != 0 ||
 		len(validation.IsDNS1123Subdomain(o.podName)) != 0 || len(validation.IsDNS1123Subdomain(o.operatorServiceAccount)) != 0 ||
 		o.podUID == "" || !filepath.IsAbs(o.backendCredentialFile) || filepath.Clean(o.backendCredentialFile) != o.backendCredentialFile ||
+		o.backendServiceAccount == o.probeServiceAccount ||
 		o.backendServiceAccount == o.receiptServiceAccount ||
-		(o.podNamespace == o.releaseNamespace && (o.operatorServiceAccount == o.backendServiceAccount || o.operatorServiceAccount == o.receiptServiceAccount)) {
+		o.probeServiceAccount == o.receiptServiceAccount ||
+		(o.podNamespace == o.releaseNamespace &&
+			(o.operatorServiceAccount == o.backendServiceAccount ||
+				o.operatorServiceAccount == o.probeServiceAccount ||
+				o.operatorServiceAccount == o.receiptServiceAccount)) {
 		return errors.New("--storage-placement: incomplete or overlapping runtime scope")
 	}
 	return nil
@@ -82,6 +92,7 @@ func (o *storagePlacementOptions) complete(m *manager.Config) (*StoragePlacement
 	return &StoragePlacementConfig{
 		Enabled: true, ReleaseNamespace: o.releaseNamespace, Backend: backend,
 		BackendServiceAccount:  placementadmission.ServiceAccount{Namespace: o.releaseNamespace, Name: o.backendServiceAccount},
+		ProbeServiceAccount:    observation.ServiceAccount{Namespace: o.releaseNamespace, Name: o.probeServiceAccount},
 		ReceiptServiceAccount:  terminaladmission.ServiceAccount{Namespace: o.releaseNamespace, Name: o.receiptServiceAccount},
 		OperatorServiceAccount: placementadmission.ServiceAccount{Namespace: o.podNamespace, Name: o.operatorServiceAccount},
 	}, nil

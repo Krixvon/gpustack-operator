@@ -19,6 +19,8 @@ import (
 
 	fixture "gpustack.ai/gpustack/internal/storageplacementtest"
 	"gpustack.ai/gpustack/pkg/manager"
+	"gpustack.ai/gpustack/pkg/storageintent/observation"
+	"gpustack.ai/gpustack/pkg/storageintent/probefence"
 	"gpustack.ai/gpustack/pkg/storageintent/terminaladmission"
 )
 
@@ -70,8 +72,9 @@ func parseRenderedStorageOptions(t *testing.T, credentialFile string) *Options {
 	options := NewOptions()
 	flags := pflag.NewFlagSet("worker", pflag.ContinueOnError)
 	options.AddFlags(flags)
-	args := make([]string, 0)
-	for _, arg := range renderedStorageWorkerArgs(t) {
+	rendered := renderedStorageWorkerArgs(t)
+	args := make([]string, 0, len(rendered))
+	for _, arg := range rendered {
 		switch arg {
 		case "gpustack-operator", "worker", "-v=2":
 			continue
@@ -125,6 +128,11 @@ func TestRenderedStorageFlagsComposeRuntimeAndReachTerminalHandler(t *testing.T)
 	if response.Code == http.StatusNotFound {
 		t.Fatal("terminal carrier endpoint is unreachable")
 	}
+	for _, path := range []string{observation.WebhookPath, probefence.WebhookPath} {
+		if runtime.webhookHandlers()[path] == nil {
+			t.Fatalf("node probe admission endpoint %s is unreachable", path)
+		}
+	}
 }
 
 func TestStoragePlacementOptionsStayDarkWithAnyMissingScope(t *testing.T) {
@@ -147,6 +155,7 @@ func TestStoragePlacementOptionsStayDarkWithAnyMissingScope(t *testing.T) {
 		{"backend URL", func(o *storagePlacementOptions, _ *manager.Config) { o.backendURL = "" }},
 		{"backend credential", func(o *storagePlacementOptions, _ *manager.Config) { o.backendCredentialFile = "" }},
 		{"backend identity", func(o *storagePlacementOptions, _ *manager.Config) { o.backendServiceAccount = "" }},
+		{"probe identity", func(o *storagePlacementOptions, _ *manager.Config) { o.probeServiceAccount = "" }},
 		{"receipt identity", func(o *storagePlacementOptions, _ *manager.Config) { o.receiptServiceAccount = "" }},
 		{"operator namespace", func(o *storagePlacementOptions, _ *manager.Config) { o.podNamespace = "" }},
 		{"operator pod name", func(o *storagePlacementOptions, _ *manager.Config) { o.podName = "" }},

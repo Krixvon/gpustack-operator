@@ -2,27 +2,14 @@ package nodeprobe
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base32"
-	"encoding/hex"
-	"encoding/json"
-	"reflect"
-	"strings"
 	"sync"
 
 	coordination "k8s.io/api/coordination/v1"
-	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 
 	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes"
-)
-
-const (
-	fenceNameDomain = "storage.gpustack.ai/NFSProbeFence/v1\x00"
-	fenceAnnotation = "storage.gpustack.ai/probe-fence-digest"
+	"gpustack.ai/gpustack/pkg/storageintent/probefence"
 )
 
 type keyedLock struct {
@@ -43,23 +30,11 @@ type LeaseGuard struct {
 }
 
 func FenceName(key TargetKey) (string, error) {
-	wire, digest, err := fenceWire(key)
-	if err != nil || wire == nil {
+	name, err := probefence.Name(fenceKey(key))
+	if err != nil {
 		return "", errUnavailable
 	}
-	return "nfsprobe-" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(digest)), nil
-}
-
-func fenceWire(key TargetKey) ([]byte, []byte, error) {
-	if !validText(key.PolicyPublicID) || !validText(key.ClusterPublicID) || !validText(key.NodePublicID) {
-		return nil, nil, errUnavailable
-	}
-	wire, err := json.Marshal([]string{key.PolicyPublicID, key.ClusterPublicID, key.NodePublicID})
-	if err != nil {
-		return nil, nil, errUnavailable
-	}
-	sum := sha256.Sum256(append([]byte(fenceNameDomain), wire...))
-	return wire, sum[:], nil
+	return name, nil
 }
 
 func (g *LeaseGuard) WithTarget(ctx context.Context, key TargetKey, fn func(context.Context) Result) Result {
@@ -120,59 +95,41 @@ func (g *LeaseGuard) releaseLocal(name string, lock *keyedLock) {
 }
 
 func (g *LeaseGuard) acquire(ctx context.Context, name string, key TargetKey) (*coordination.Lease, error) {
-	_, digest, err := fenceWire(key)
-	if err != nil {
-		return nil, errUnavailable
-	}
 	now := meta.NowMicro()
-	lease := &coordination.Lease{
-		ObjectMeta: meta.ObjectMeta{
-			Name: name, Namespace: g.Identity.ReleaseNamespace,
-			Annotations: map[string]string{fenceAnnotation: "sha256:" + hex.EncodeToString(digest)},
-			OwnerReferences: []meta.OwnerReference{{
-				APIVersion: core.SchemeGroupVersion.String(), Kind: "Pod", Name: g.Identity.PodName,
-				UID: types.UID(g.Identity.PodUID), Controller: ptr.To(true),
-			}},
-		},
-		Spec: coordination.LeaseSpec{
-			HolderIdentity: ptr.To("storage-probe/" + g.Identity.PodUID), LeaseDurationSeconds: ptr.To(int32(65)),
-			AcquireTime: &now, RenewTime: &now, LeaseTransitions: ptr.To(int32(0)),
-		},
+	owner := probefence.Owner{
+		Namespace: g.Identity.ReleaseNamespace, PodName: g.Identity.PodName, PodUID: g.Identity.PodUID,
+		NodeName: g.Identity.NodeName, NodeUID: g.Identity.NodeUID, ServiceAccountName: g.Identity.ServiceAccountName,
+	}
+	lease, err := probefence.NewLease(fenceKey(key), owner, now)
+	if err != nil || lease.Name != name {
+		return nil, errUnavailable
 	}
 	client := g.Clients.CoordinationV1().Leases(g.Identity.ReleaseNamespace)
 	created, err := client.Create(ctx, lease, meta.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
 		created, err = client.Get(ctx, name, meta.GetOptions{})
-		if err != nil || !g.validFence(created, name, digest) {
+		if err != nil || !probefence.MatchesStored(created, fenceKey(key), owner) {
 			return nil, errUnavailable
 		}
 		next := created.DeepCopy()
 		next.Spec.RenewTime = &now
 		created, err = client.Update(ctx, next, meta.UpdateOptions{})
 	}
-	if err != nil || !g.validFence(created, name, digest) {
+	if err != nil || !probefence.MatchesStored(created, fenceKey(key), owner) {
 		return nil, errUnavailable
 	}
 	return created.DeepCopy(), nil
 }
 
-func (g *LeaseGuard) validFence(lease *coordination.Lease, name string, digest []byte) bool {
-	id := g.Identity
-	return lease != nil && lease.Name == name && lease.Namespace == id.ReleaseNamespace && lease.UID != "" && lease.ResourceVersion != "" &&
-		lease.DeletionTimestamp == nil && lease.GenerateName == "" && len(lease.Finalizers) == 0 && len(lease.Labels) == 0 &&
-		reflect.DeepEqual(lease.Annotations, map[string]string{fenceAnnotation: "sha256:" + hex.EncodeToString(digest)}) &&
-		reflect.DeepEqual(lease.OwnerReferences, []meta.OwnerReference{{
-			APIVersion: core.SchemeGroupVersion.String(), Kind: "Pod", Name: id.PodName,
-			UID: types.UID(id.PodUID), Controller: ptr.To(true),
-		}}) && lease.Spec.HolderIdentity != nil && *lease.Spec.HolderIdentity == "storage-probe/"+id.PodUID &&
-		lease.Spec.LeaseDurationSeconds != nil && *lease.Spec.LeaseDurationSeconds == 65 && lease.Spec.AcquireTime != nil &&
-		lease.Spec.RenewTime != nil && lease.Spec.LeaseTransitions != nil &&
-		*lease.Spec.LeaseTransitions == 0 && lease.Spec.Strategy == nil && lease.Spec.PreferredHolder == nil
+func fenceKey(key TargetKey) probefence.Key {
+	return probefence.Key{
+		ProbeName: key.ProbeName, ProbeUID: key.ProbeUID, ProbeGeneration: key.ProbeGeneration,
+		PolicyPublicID: key.PolicyPublicID, PolicyRevision: key.PolicyRevision, ClusterPublicID: key.ClusterPublicID,
+		PersistentVolumeTypeRef: key.PersistentVolumeTypeRef, EndpointFingerprint: key.EndpointFingerprint,
+		NodePublicID: key.NodePublicID, NodeName: key.NodeName, NodeUID: key.NodeUID, IntervalStartedAt: key.IntervalStartedAt,
+	}
 }
 
 func sameFence(before, after *coordination.Lease) bool {
-	return before != nil && after != nil && before.Name == after.Name && before.Namespace == after.Namespace && before.UID == after.UID &&
-		before.ResourceVersion == after.ResourceVersion && before.DeletionTimestamp == nil && after.DeletionTimestamp == nil &&
-		reflect.DeepEqual(before.Annotations, after.Annotations) && reflect.DeepEqual(before.OwnerReferences, after.OwnerReferences) &&
-		reflect.DeepEqual(before.Spec, after.Spec)
+	return probefence.Same(before, after)
 }

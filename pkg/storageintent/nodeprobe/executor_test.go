@@ -9,9 +9,12 @@ import (
 	"time"
 )
 
-type mutableInspector struct{ mounted bool }
+type mutableInspector struct {
+	mounted bool
+	err     error
+}
 
-func (i *mutableInspector) Mounted(string) (bool, error) { return i.mounted, nil }
+func (i *mutableInspector) Mounted(string) (bool, error) { return i.mounted, i.err }
 
 type processCall struct {
 	name string
@@ -117,11 +120,41 @@ func TestMountExecutorFailureTimeoutAndCleanupAreFailClosed(t *testing.T) {
 					t.Fatalf("outcome=%q err=%v mounted=%v", outcome, err, fixture.inspector.mounted)
 				}
 			case "cleanup":
-				if !errors.Is(err, errUnavailable) || outcome != "" || !fixture.inspector.mounted {
+				if !errors.Is(err, ErrMountNamespaceTainted) || outcome != "" || !fixture.inspector.mounted {
 					t.Fatalf("outcome=%q err=%v mounted=%v", outcome, err, fixture.inspector.mounted)
 				}
 			}
 		})
+	}
+}
+
+func TestMountInfoFailureStillCleansThenForcesNamespaceExit(t *testing.T) {
+	inspector := &mutableInspector{mounted: true, err: errors.New("mountinfo unavailable")}
+	fixture := &processFixture{inspector: inspector}
+	executor := testMountExecutor(t, fixture)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	outcome, err := executor.Check(ctx, Endpoint{Server: "nfs.example", Share: "/exports"})
+	if outcome != "" || !errors.Is(err, ErrMountNamespaceTainted) {
+		t.Fatalf("outcome=%q err=%v", outcome, err)
+	}
+	if len(fixture.calls) != 3 || fixture.calls[1].name != "/usr/bin/umount" || fixture.calls[2].name != "/usr/bin/umount" || fixture.calls[2].args[0] != "--lazy" {
+		t.Fatalf("mountinfo failure skipped normal+lazy cleanup: %#v", fixture.calls)
+	}
+}
+
+func TestMountExecutorMountsAndReadsExactConcreteSubdirectory(t *testing.T) {
+	fixture := &processFixture{inspector: new(mutableInspector)}
+	executor := testMountExecutor(t, fixture)
+	subdir := "tenant-a/volume-a"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	outcome, err := executor.Check(ctx, Endpoint{Server: "nfs.example", Share: "/exports", SubDirectory: &subdir})
+	if err != nil || outcome != Success {
+		t.Fatalf("outcome=%q err=%v", outcome, err)
+	}
+	if len(fixture.calls) < 2 || len(fixture.calls[0].args) != 7 || fixture.calls[0].args[5] != "nfs.example:/exports/tenant-a/volume-a" || fixture.calls[1].name != "/usr/bin/find" {
+		t.Fatalf("did not mount/read exact subdirectory: %#v", fixture.calls)
 	}
 }
 
@@ -130,6 +163,9 @@ func TestMountExecutorRejectsUnsafeInputBeforeSideEffects(t *testing.T) {
 		{Server: "nfs", Share: "relative"},
 		{Server: "nfs", Share: "/exports", MountOptions: []string{"vers=4.1,bg"}},
 		{Server: "nfs", Share: "/exports", MountOptions: []string{"x=contains space"}},
+		{Server: "nfs", Share: "/exports", SubDirectory: stringPointer("/absolute")},
+		{Server: "nfs", Share: "/exports", SubDirectory: stringPointer("tenant/../escape")},
+		{Server: "nfs", Share: "/exports", SubDirectory: stringPointer("${pvc.metadata.name}")},
 	} {
 		fixture := &processFixture{inspector: new(mutableInspector)}
 		executor := testMountExecutor(t, fixture)
@@ -141,3 +177,5 @@ func TestMountExecutorRejectsUnsafeInputBeforeSideEffects(t *testing.T) {
 		}
 	}
 }
+
+func stringPointer(value string) *string { return &value }

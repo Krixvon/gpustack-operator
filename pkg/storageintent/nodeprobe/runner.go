@@ -108,29 +108,42 @@ func (r *Runner) Step(ctx context.Context) Result {
 	if initial == nil {
 		return Result{NotTargeted}
 	}
-	return r.deps.Guard.WithTarget(ctx, initial.key, func(guarded context.Context) Result {
+	now := r.deps.Clock.Now()
+	if !validClock(now) {
+		return Result{Unavailable}
+	}
+	interval := now.Truncate(time.Minute).Format(time.RFC3339)
+	if r.pending != nil {
+		interval = r.pending.Spec.IntervalStartedAt
+	}
+	key := initial.key
+	key.IntervalStartedAt = interval
+	return r.deps.Guard.WithTarget(ctx, key, func(guarded context.Context) Result {
 		current, err := r.readAuthority(guarded)
 		if err != nil || !sameAuthority(initial, current) {
 			return Result{AuthorityChanged}
 		}
-		return r.stepGuarded(guarded, current)
+		return r.stepGuarded(guarded, current, key)
 	})
 }
 
-func (r *Runner) stepGuarded(ctx context.Context, source *authority) Result {
+func (r *Runner) stepGuarded(ctx context.Context, source *authority, key TargetKey) Result {
 	now := r.deps.Clock.Now()
 	if !validClock(now) || ctx.Err() != nil {
 		return Result{Unavailable}
 	}
 	if r.pending != nil {
 		pending := r.pending
-		if !sameBinding(pending, source, r.config.Identity.ReleaseNamespace) {
+		if !sameBinding(pending, source, r.config.Identity.ReleaseNamespace) || pending.Spec.IntervalStartedAt != key.IntervalStartedAt {
 			r.pending = nil
 			return Result{AuthorityChanged}
 		}
 		return r.publish(ctx, source, pending, now)
 	}
 	interval := now.Truncate(time.Minute)
+	if interval.Format(time.RFC3339) != key.IntervalStartedAt {
+		return Result{IntervalClosed}
+	}
 	name, err := observation.CanonicalName(string(source.probe.UID), source.probe.Generation, source.key.NodePublicID, interval.Format(time.RFC3339))
 	if err != nil {
 		return Result{Unavailable}
@@ -163,6 +176,9 @@ func (r *Runner) stepGuarded(ctx context.Context, source *authority) Result {
 	ended := r.deps.Clock.Now()
 	deadlineErr := deadline.Err()
 	cancel()
+	if errors.Is(checkErr, ErrMountNamespaceTainted) {
+		return Result{NamespaceTainted}
+	}
 	if ctx.Err() != nil {
 		return Result{Unavailable}
 	}
@@ -248,7 +264,13 @@ func (r *Runner) readAuthority(ctx context.Context) (*authority, error) {
 	}
 	return &authority{
 		probe: probe, target: *local, pvt: pvt,
-		key: TargetKey{PolicyPublicID: probe.Spec.PolicyRef.PublicID, ClusterPublicID: id.ClusterPublicID, NodePublicID: local.NodePublicID},
+		key: TargetKey{
+			ProbeName: probe.Name, ProbeUID: string(probe.UID), ProbeGeneration: probe.Generation,
+			PolicyPublicID: probe.Spec.PolicyRef.PublicID, PolicyRevision: probe.Spec.PolicyRef.Revision,
+			ClusterPublicID: id.ClusterPublicID, PersistentVolumeTypeRef: probe.Spec.PersistentVolumeTypeRef.Name,
+			EndpointFingerprint: probe.Spec.EndpointFingerprint, NodePublicID: local.NodePublicID,
+			NodeName: local.NodeName, NodeUID: local.NodeUID,
+		},
 	}, nil
 }
 

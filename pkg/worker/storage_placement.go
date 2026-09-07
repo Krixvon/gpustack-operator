@@ -14,11 +14,13 @@ import (
 
 	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes"
 	"gpustack.ai/gpustack/pkg/manager"
+	"gpustack.ai/gpustack/pkg/storageintent/observation"
 	"gpustack.ai/gpustack/pkg/storageintent/placementadmission"
 	"gpustack.ai/gpustack/pkg/storageintent/placementlease"
 	"gpustack.ai/gpustack/pkg/storageintent/placementname"
 	"gpustack.ai/gpustack/pkg/storageintent/placementread"
 	"gpustack.ai/gpustack/pkg/storageintent/podplacement"
+	"gpustack.ai/gpustack/pkg/storageintent/probefence"
 	"gpustack.ai/gpustack/pkg/storageintent/terminaladmission"
 	"gpustack.ai/gpustack/pkg/worker/controllers"
 	workercontroller "gpustack.ai/gpustack/pkg/worker/controllers/worker"
@@ -34,6 +36,7 @@ type StoragePlacementConfig struct {
 	ReleaseNamespace       string
 	Backend                placementread.BackendReader
 	BackendServiceAccount  placementadmission.ServiceAccount
+	ProbeServiceAccount    observation.ServiceAccount
 	ReceiptServiceAccount  terminaladmission.ServiceAccount
 	OperatorServiceAccount placementadmission.ServiceAccount
 	TerminalClient         dynamic.Interface
@@ -41,17 +44,19 @@ type StoragePlacementConfig struct {
 }
 
 type storagePlacementRuntime struct {
-	reader    *placementread.Reader
-	leader    *placementlease.LeaderObserver
-	fence     *placementlease.DirectFenceObserver
-	gate      *podplacement.Runtime
-	ack       *placementlease.OperatorAcknowledger
-	leases    *placementlease.Handler
-	pods      *podplacement.Handler
-	snapshots *placementadmission.Handler
-	terminals *terminaladmission.Handler
-	instances func(context.Context) ([]string, error)
-	podUID    string
+	reader       *placementread.Reader
+	leader       *placementlease.LeaderObserver
+	fence        *placementlease.DirectFenceObserver
+	gate         *podplacement.Runtime
+	ack          *placementlease.OperatorAcknowledger
+	leases       *placementlease.Handler
+	pods         *podplacement.Handler
+	snapshots    *placementadmission.Handler
+	observations *observation.Handler
+	probeLeases  *probefence.Handler
+	terminals    *terminaladmission.Handler
+	instances    func(context.Context) ([]string, error)
+	podUID       string
 }
 
 func newStoragePlacementRuntime(c *StoragePlacementConfig, m *manager.Config) (*storagePlacementRuntime, error) {
@@ -130,6 +135,22 @@ func newStoragePlacementRuntime(c *StoragePlacementConfig, m *manager.Config) (*
 	if err != nil {
 		return nil, err
 	}
+	observations, err := observation.NewHandler(observation.Config{
+		Enabled: true, ReleaseNamespace: c.ReleaseNamespace,
+		ProbeServiceAccount: c.ProbeServiceAccount,
+		BackendServiceAccount: observation.ServiceAccount{
+			Namespace: c.BackendServiceAccount.Namespace, Name: c.BackendServiceAccount.Name,
+		},
+	}, m.LoopbackKubeClient)
+	if err != nil {
+		return nil, err
+	}
+	probeLeases, err := probefence.NewHandler(probefence.Config{
+		Enabled: true, ReleaseNamespace: c.ReleaseNamespace, ProbeServiceAccount: c.ProbeServiceAccount.Name,
+	}, m.LoopbackKubeClient)
+	if err != nil {
+		return nil, err
+	}
 	carrierClient := c.TerminalClient
 	if carrierClient == nil {
 		if m.LoopbackKubeHTTPClient == nil {
@@ -166,7 +187,7 @@ func newStoragePlacementRuntime(c *StoragePlacementConfig, m *manager.Config) (*
 	}
 	return &storagePlacementRuntime{
 		reader: reader, leader: leader, fence: fence, gate: gate, ack: ack,
-		leases: leases, pods: pods, snapshots: snapshots, terminals: terminals,
+		leases: leases, pods: pods, snapshots: snapshots, observations: observations, probeLeases: probeLeases, terminals: terminals,
 		instances: instances, podUID: i.PodUID,
 	}, nil
 }
@@ -203,6 +224,8 @@ func (s *storagePlacementRuntime) webhookHandlers() map[string]http.Handler {
 		placementlease.WebhookPath:     s.leases.HTTPWebhook(),
 		podplacement.WebhookPath:       s.pods.HTTPWebhook(),
 		placementadmission.WebhookPath: s.snapshots.HTTPWebhook(),
+		observation.WebhookPath:        s.observations.HTTPWebhook(),
+		probefence.WebhookPath:         s.probeLeases.HTTPWebhook(),
 		terminaladmission.WebhookPath:  s.terminals.HTTPWebhook(),
 	}
 }
@@ -303,7 +326,8 @@ func currentPublisherInstances(ctx context.Context, clients kubernetes.Interface
 			}
 			id := strings.TrimPrefix(*lease.Spec.HolderIdentity, "backend-publisher/")
 			name, err := placementname.CanonicalName(id)
-			if err != nil || name != lease.Name || lease.Namespace != namespace || lease.UID == "" || lease.ResourceVersion == "" || lease.DeletionTimestamp != nil {
+			if err != nil || name != lease.Name || lease.Namespace != namespace || lease.UID == "" ||
+				lease.ResourceVersion == "" || lease.DeletionTimestamp != nil {
 				return nil, errors.New("storage placement instance inventory invalid")
 			}
 			ids[id] = true
