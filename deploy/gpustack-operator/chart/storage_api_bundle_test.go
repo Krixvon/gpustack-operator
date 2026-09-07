@@ -69,6 +69,7 @@ func render(t *testing.T, values map[string]any) (string, error) {
 		if strings.Contains(key, "templates/storage-api/") ||
 			strings.HasSuffix(key, "templates/worker/serviceaccount.yaml") ||
 			strings.HasSuffix(key, "templates/worker/deployment.yaml") ||
+			strings.HasSuffix(key, "templates/worker/service.yaml") ||
 			strings.HasSuffix(key, "templates/device-manager/serviceaccount.yaml") {
 			output.WriteString(files[key])
 			// Helm renders each template as a separate object stream. Preserve
@@ -77,6 +78,36 @@ func render(t *testing.T, values map[string]any) (string, error) {
 		}
 	}
 	return output.String(), nil
+}
+
+func TestExternalInstallOwnershipSuppressesSignedBundleAssetsOnly(t *testing.T) {
+	values := enabledValues()
+	storage := values["storageAPI"].(map[string]any)
+	storage["externalInstallOwnership"] = true
+	storage["probe"] = map[string]any{"enabled": true}
+	storage["unmounter"] = map[string]any{"enabled": true}
+	output, err := render(t, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{
+		"storage.gpustack.ai/trusted-install-v1",
+		"name: test-gpustack-operator-worker-storage-topology",
+		"name: test-gpustack-operator-worker-storage-probe",
+		"name: test-gpustack-operator-worker-storage-backend",
+		"name: test-gpustack-operator-worker-storage-unmounter",
+		"app.kubernetes.io/component: storage-probe",
+		"app.kubernetes.io/component: storage-unmounter",
+	} {
+		if strings.Contains(output, forbidden) {
+			t.Fatalf("externally owned asset was rendered again: %q", forbidden)
+		}
+	}
+	for _, required := range []string{"kind: Deployment", "kind: Service", "name: test-gpustack-operator-worker"} {
+		if !strings.Contains(output, required) {
+			t.Fatalf("runtime worker asset was suppressed: %q", required)
+		}
+	}
 }
 
 func enabledValues() map[string]any {

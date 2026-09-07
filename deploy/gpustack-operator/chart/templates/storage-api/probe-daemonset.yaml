@@ -1,4 +1,4 @@
-{{- if and .Values.storageAPI.enabled .Values.storageAPI.probe.enabled }}
+{{- if and .Values.storageAPI.enabled .Values.storageAPI.probe.enabled (not .Values.storageAPI.externalInstallOwnership) }}
 {{- $namespace := default (include "gpustack-operator.namespace" .) .Values.storageAPI.releaseNamespace }}
 {{- $name := printf "%s-storage-probe" (include "gpustack-operator.worker.fullname" .) }}
 apiVersion: apps/v1

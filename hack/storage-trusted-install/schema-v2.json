@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 2,
+  "additionalProperties": false,
+  "envelope": {
+    "exactKeys": ["schemaVersion", "artifactType", "payloadBase64", "sigstoreBundle"],
+    "schemaVersion": 2,
+    "artifactTypes": ["install-attestation", "revocation-receipt", "install-evidence", "version-catalog"]
+  },
+  "artifacts": {
+    "install-attestation": {
+      "payloadSchemaVersion": 1,
+      "exactKeys": [
+        "schemaVersion", "bundleSHA256", "credentialIDHash", "issuedAt", "expiresAt",
+        "nonce", "operationID", "kubeSystemNamespaceUID", "trustPolicySHA256",
+        "identity", "versionCatalog"
+      ],
+      "identityExactKeys": [
+        "audience", "repository", "workflow", "workflowSHA", "ref", "environment",
+        "clusterPublicID", "namespace", "operation"
+      ],
+      "versionCatalogExactKeys": ["exactVersion", "operatorImageDigest", "openAPISHA256", "clientSHA256"]
+    },
+    "revocation-receipt": {
+      "payloadSchemaVersion": 1,
+      "exactKeys": [
+        "schemaVersion", "provider", "credentialIDHash", "nonce", "operationID",
+        "revokeRequestSHA256", "status", "readbackStatus", "revokedAt", "readbackAt",
+        "postRevokeDeniedProof"
+      ],
+      "postRevokeDeniedProofExactKeys": [
+        "probe", "observedAt", "httpStatus", "reason", "requestSHA256", "responseSHA256"
+      ],
+      "probeExactKeys": ["verb", "gvr", "namespace", "name"]
+    },
+    "install-evidence": {
+      "payloadSchemaVersion": 2,
+      "exactKeys": [
+        "schemaVersion", "outcome", "bundleSHA256", "credentialIssuedAt", "credentialExpiresAt",
+        "installAttestation", "preInventory", "postInventory", "readbacks", "authorization",
+        "rollbackInventory", "revocationReceipt", "revocationAdapterError", "kubeTargetReadback",
+        "rollbackAttempted", "versionCatalog", "trustPolicySHA256", "runtimeIdentities",
+        "forbiddenAuthorizationMatrix", "error"
+      ],
+      "outcomes": ["succeeded", "failed"],
+      "runtimeIdentityExactKeys": ["namespace", "name", "username"],
+      "authorizationCheckExactKeys": ["verb", "resource", "namespace"]
+    },
+    "failure-marker": {
+      "payloadSchemaVersion": 2,
+      "signed": false,
+      "exactKeys": ["schemaVersion", "outcome", "trusted", "error"],
+      "fixedValues": {"schemaVersion": 2, "outcome": "failed", "trusted": false}
+    },
+    "version-catalog": {
+      "payloadSchemaVersion": 2,
+      "exactKeys": ["schemaVersion", "versionCatalog", "bundleSHA256", "sealedEvidenceSHA256", "permittedGVRs"],
+      "permitExactKeys": ["apiVersion", "kind", "resource", "scope"]
+    },
+    "verify-attestation": {
+      "payloadSchemaVersion": 1,
+      "enveloped": false,
+      "exactKeys": [
+        "schemaVersion", "verificationMethod", "artifactKind", "artifactSHA256",
+        "certificateIdentity", "certificateOIDCIssuer"
+      ],
+      "fixedValues": {"schemaVersion": 1, "verificationMethod": "cosign-verify-blob"}
+    }
+  }
+}

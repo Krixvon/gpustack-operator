@@ -22,6 +22,11 @@
           "default": false,
           "type": "boolean"
         },
+        "externalInstallOwnership": {
+          "default": false,
+          "description": "Do not render storage objects already owned by an externally applied signed install bundle.",
+          "type": "boolean"
+        },
         "leaderLeaseName": {
           "default": "worker.gpustack.ai",
           "minLength": 1,
@@ -132,6 +137,7 @@
       "required": [
         "enabled",
         "admissionRuntimeReady",
+        "externalInstallOwnership",
         "releaseNamespace",
         "caBundlePEM",
         "leaderLeaseName",

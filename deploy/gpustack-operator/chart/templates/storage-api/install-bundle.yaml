@@ -1,4 +1,4 @@
-{{- if .Values.storageAPI.enabled }}
+{{- if and .Values.storageAPI.enabled (not .Values.storageAPI.externalInstallOwnership) }}
 {{- if not .Values.worker.enabled }}
 {{- fail "storageAPI requires worker.enabled=true so APIService and admission have a live endpoint" }}
 {{- end }}
@@ -66,6 +66,8 @@ webhooks:
     admissionReviewVersions: [v1]
     failurePolicy: Fail
     matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
     sideEffects: None
     timeoutSeconds: 5
     clientConfig:
@@ -91,6 +93,8 @@ webhooks:
     admissionReviewVersions: [v1]
     failurePolicy: Fail
     matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
     sideEffects: None
     timeoutSeconds: 5
     clientConfig:
@@ -116,6 +120,8 @@ webhooks:
     admissionReviewVersions: [v1]
     failurePolicy: Fail
     matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
     sideEffects: None
     timeoutSeconds: 5
     clientConfig:
@@ -135,6 +141,8 @@ webhooks:
     admissionReviewVersions: [v1]
     failurePolicy: Fail
     matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
     sideEffects: None
     timeoutSeconds: 5
     clientConfig:
@@ -169,6 +177,8 @@ webhooks:
     admissionReviewVersions: [v1]
     failurePolicy: Fail
     matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
     sideEffects: None
     timeoutSeconds: 5
     clientConfig:
@@ -194,6 +204,8 @@ webhooks:
     admissionReviewVersions: [v1]
     failurePolicy: Fail
     matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
     sideEffects: None
     timeoutSeconds: 5
     clientConfig:
@@ -228,6 +240,8 @@ webhooks:
     admissionReviewVersions: [v1]
     failurePolicy: Fail
     matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
     sideEffects: None
     timeoutSeconds: 5
     clientConfig:

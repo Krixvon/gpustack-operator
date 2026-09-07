@@ -1,4 +1,4 @@
-{{- if and .Values.storageAPI.enabled .Values.storageAPI.unmounter.enabled }}
+{{- if and .Values.storageAPI.enabled .Values.storageAPI.unmounter.enabled (not .Values.storageAPI.externalInstallOwnership) }}
 {{- $namespace := default (include "gpustack-operator.namespace" .) .Values.storageAPI.releaseNamespace }}
 {{- $name := printf "%s-storage-unmounter" (include "gpustack-operator.worker.fullname" .) }}
 {{- $operatorNamespace := include "gpustack-operator.namespace" . }}

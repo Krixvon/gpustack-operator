@@ -4,7 +4,10 @@ kind: CustomResourceDefinition
 metadata:
   name: nfsdetachintents.storage.gpustack.ai
 spec:
+  conversion:
+    strategy: None
   group: storage.gpustack.ai
+  preserveUnknownFields: false
   names:
     kind: NFSDetachIntent
     listKind: NFSDetachIntentList
@@ -102,7 +105,10 @@ kind: CustomResourceDefinition
 metadata:
   name: nfsplacementsnapshots.storage.gpustack.ai
 spec:
+  conversion:
+    strategy: None
   group: storage.gpustack.ai
+  preserveUnknownFields: false
   names:
     kind: NFSPlacementSnapshot
     listKind: NFSPlacementSnapshotList
@@ -285,7 +291,10 @@ kind: CustomResourceDefinition
 metadata:
   name: nfsreachabilityobservations.storage.gpustack.ai
 spec:
+  conversion:
+    strategy: None
   group: storage.gpustack.ai
+  preserveUnknownFields: false
   names:
     kind: NFSReachabilityObservation
     listKind: NFSReachabilityObservationList
@@ -412,7 +421,10 @@ kind: CustomResourceDefinition
 metadata:
   name: nfsreachabilityprobes.storage.gpustack.ai
 spec:
+  conversion:
+    strategy: None
   group: storage.gpustack.ai
+  preserveUnknownFields: false
   names:
     kind: NFSReachabilityProbe
     listKind: NFSReachabilityProbeList
@@ -534,7 +546,10 @@ kind: CustomResourceDefinition
 metadata:
   name: nfsunmountreceipts.storage.gpustack.ai
 spec:
+  conversion:
+    strategy: None
   group: storage.gpustack.ai
+  preserveUnknownFields: false
   names:
     kind: NFSUnmountReceipt
     listKind: NFSUnmountReceiptList

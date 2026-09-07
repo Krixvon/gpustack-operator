@@ -6,9 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -28,12 +26,10 @@ import (
 const contractPrefix = "# storage.gpustack.ai/trusted-install-v1: "
 
 type options struct {
-	bundle, digest, signatureBundle            string
-	certificateIdentity, certificateOIDCIssuer string
-	issuedAt, expiresAt                        time.Time
-	evidencePath                               string
-	revokeCommand, revocationReadbackCommand   string
-	kubectl, cosign                            string
+	bundle, digest, attestationPath, trustPolicyPath, trustPolicyDigest string
+	evidencePath, catalogPath, sealCommand                              string
+	revokeCommand, revocationReadbackCommand                            string
+	kubectl, cosign                                                     string
 }
 
 type permit struct {
@@ -41,6 +37,19 @@ type permit struct {
 	Kind       string `json:"kind"`
 	Resource   string `json:"resource"`
 	Scope      string `json:"scope"`
+}
+
+var requiredStoragePermits = []permit{
+	{APIVersion: "apiextensions.k8s.io/v1", Kind: "CustomResourceDefinition", Resource: "customresourcedefinitions", Scope: "Cluster"},
+	{APIVersion: "apiregistration.k8s.io/v1", Kind: "APIService", Resource: "apiservices", Scope: "Cluster"},
+	{APIVersion: "admissionregistration.k8s.io/v1", Kind: "ValidatingWebhookConfiguration", Resource: "validatingwebhookconfigurations", Scope: "Cluster"},
+	{APIVersion: "v1", Kind: "ResourceQuota", Resource: "resourcequotas", Scope: "Namespaced"},
+	{APIVersion: "v1", Kind: "ServiceAccount", Resource: "serviceaccounts", Scope: "Namespaced"},
+	{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "Role", Resource: "roles", Scope: "Namespaced"},
+	{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "RoleBinding", Resource: "rolebindings", Scope: "Namespaced"},
+	{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole", Resource: "clusterroles", Scope: "Cluster"},
+	{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRoleBinding", Resource: "clusterrolebindings", Scope: "Cluster"},
+	{APIVersion: "apps/v1", Kind: "DaemonSet", Resource: "daemonsets", Scope: "Namespaced"},
 }
 
 func (p permit) key() string { return p.APIVersion + "/" + p.Kind }
@@ -82,7 +91,7 @@ func (osExecutor) Run(ctx context.Context, stdin []byte, name string, args ...st
 	command.Stdin = bytes.NewReader(stdin)
 	output, err := command.CombinedOutput()
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w: %s", filepath.Base(name), err, strings.TrimSpace(string(output)))
+		return nil, fmt.Errorf("%s: %w", filepath.Base(name), err)
 	}
 	return output, nil
 }
@@ -93,49 +102,153 @@ type installer struct {
 }
 
 type evidence struct {
-	SchemaVersion      int                        `json:"schemaVersion"`
-	Status             string                     `json:"status"`
-	BundleSHA256       string                     `json:"bundleSHA256"`
-	CredentialIssued   string                     `json:"credentialIssuedAt"`
-	CredentialExpires  string                     `json:"credentialExpiresAt"`
-	SignatureVerified  bool                       `json:"signatureVerified"`
-	PreInventory       map[string]json.RawMessage `json:"preInventory,omitempty"`
-	PostInventory      map[string]json.RawMessage `json:"postInventory,omitempty"`
-	Readbacks          map[string]json.RawMessage `json:"readbacks,omitempty"`
-	Authorization      map[string]string          `json:"authorization,omitempty"`
-	RollbackInventory  map[string]json.RawMessage `json:"rollbackInventory,omitempty"`
-	CredentialRevoked  bool                       `json:"credentialRevoked"`
-	RevocationReadback bool                       `json:"revocationReadback"`
-	RollbackAttempted  bool                       `json:"rollbackAttempted"`
-	Error              string                     `json:"error,omitempty"`
+	SchemaVersion                int                        `json:"schemaVersion"`
+	Outcome                      string                     `json:"outcome"`
+	BundleSHA256                 string                     `json:"bundleSHA256"`
+	CredentialIssued             string                     `json:"credentialIssuedAt"`
+	CredentialExpires            string                     `json:"credentialExpiresAt"`
+	InstallAttestation           *signedEnvelope            `json:"installAttestation"`
+	PreInventory                 map[string]json.RawMessage `json:"preInventory"`
+	PostInventory                map[string]json.RawMessage `json:"postInventory"`
+	Readbacks                    map[string]json.RawMessage `json:"readbacks"`
+	Authorization                map[string]string          `json:"authorization"`
+	RollbackInventory            map[string]json.RawMessage `json:"rollbackInventory"`
+	RevocationReceipt            *signedEnvelope            `json:"revocationReceipt"`
+	RevocationAdapterError       string                     `json:"revocationAdapterError"`
+	KubeTargetReadback           json.RawMessage            `json:"kubeTargetReadback"`
+	RollbackAttempted            bool                       `json:"rollbackAttempted"`
+	VersionCatalog               versionCatalog             `json:"versionCatalog"`
+	TrustPolicySHA256            string                     `json:"trustPolicySHA256"`
+	RuntimeIdentities            []runtimeIdentity          `json:"runtimeIdentities"`
+	ForbiddenAuthorizationMatrix []authorizationCheck       `json:"forbiddenAuthorizationMatrix"`
+	Error                        string                     `json:"error"`
+}
+
+type verificationAttestation struct {
+	SchemaVersion         int    `json:"schemaVersion"`
+	VerificationMethod    string `json:"verificationMethod"`
+	ArtifactKind          string `json:"artifactKind"`
+	ArtifactSHA256        string `json:"artifactSHA256"`
+	CertificateIdentity   string `json:"certificateIdentity"`
+	CertificateOIDCIssuer string `json:"certificateOIDCIssuer"`
 }
 
 func main() {
-	var rawIssued, rawExpires string
+	if len(os.Args) > 1 && os.Args[1] == "verify" {
+		if err := runVerifyCommand(context.Background(), osExecutor{}, "cosign", os.Args[2:]); err != nil {
+			fatal(err)
+		}
+		return
+	}
 	opts := options{}
 	flag.StringVar(&opts.bundle, "bundle", "", "rendered storage API manifest bundle")
 	flag.StringVar(&opts.digest, "digest", "", "required sha256:<hex> digest pin")
-	flag.StringVar(&opts.signatureBundle, "signature-bundle", "", "Sigstore bundle for cosign verify-blob")
-	flag.StringVar(&opts.certificateIdentity, "certificate-identity", "", "exact signing certificate identity")
-	flag.StringVar(&opts.certificateOIDCIssuer, "certificate-oidc-issuer", "", "exact signing certificate OIDC issuer")
-	flag.StringVar(&rawIssued, "credential-issued-at", "", "external identity issue time (RFC3339)")
-	flag.StringVar(&rawExpires, "credential-expires-at", "", "external identity expiry time (RFC3339; no more than 10m after issue)")
-	flag.StringVar(&opts.evidencePath, "evidence", "", "external path for complete JSON evidence")
+	flag.StringVar(&opts.attestationPath, "install-attestation", "", "signed canonical install attestation envelope")
+	flag.StringVar(&opts.trustPolicyPath, "trust-policy", "", "fixed external trust policy")
+	flag.StringVar(&opts.trustPolicyDigest, "trust-policy-digest", "", "required sha256:<hex> digest pin for the fixed trust policy")
+	flag.StringVar(&opts.evidencePath, "evidence", "", "external path for sealed JSON evidence")
+	flag.StringVar(&opts.catalogPath, "catalog-entry", "", "external path for exact-version catalog entry")
+	flag.StringVar(&opts.sealCommand, "seal-command", "", "absolute external evidence sealing executable")
 	flag.StringVar(&opts.revokeCommand, "revoke-command", "", "absolute external credential revocation executable")
-	flag.StringVar(&opts.revocationReadbackCommand, "revocation-readback-command", "", "absolute external revocation readback executable")
+	flag.StringVar(&opts.revocationReadbackCommand, "revocation-readback-command", "", "absolute external executable returning a signed revocation receipt")
 	flag.StringVar(&opts.kubectl, "kubectl", "kubectl", "kubectl executable")
 	flag.StringVar(&opts.cosign, "cosign", "cosign", "cosign executable")
 	flag.Parse()
-	var err error
-	if opts.issuedAt, err = time.Parse(time.RFC3339, rawIssued); err != nil {
-		fatal(fmt.Errorf("credential-issued-at: %w", err))
-	}
-	if opts.expiresAt, err = time.Parse(time.RFC3339, rawExpires); err != nil {
-		fatal(fmt.Errorf("credential-expires-at: %w", err))
-	}
 	if err := (installer{exec: osExecutor{}, now: time.Now}).run(context.Background(), opts); err != nil {
 		fatal(err)
 	}
+}
+
+func runVerifyCommand(ctx context.Context, executor commandExecutor, cosign string, args []string) error {
+	flags := flag.NewFlagSet("storage-trusted-install verify", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var artifactKind, artifactPath, digest, signatureBundle, identity, issuer, attestationOut string
+	flags.StringVar(&artifactKind, "artifact-kind", "", "canonical artifact kind")
+	flags.StringVar(&artifactPath, "artifact", "", "canonical artifact")
+	flags.StringVar(&digest, "digest", "", "exact artifact SHA-256 pin")
+	flags.StringVar(&signatureBundle, "signature-bundle", "", "detached Sigstore bundle for install-bundle")
+	flags.StringVar(&identity, "certificate-identity", "", "exact certificate identity")
+	flags.StringVar(&issuer, "certificate-oidc-issuer", "", "exact certificate OIDC issuer")
+	flags.StringVar(&attestationOut, "attestation-out", "", "exact verification attestation output")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return errors.New("invalid storage-trusted-install verify arguments")
+	}
+	for name, value := range map[string]string{"artifact-kind": artifactKind, "artifact": artifactPath, "digest": digest, "certificate-identity": identity, "certificate-oidc-issuer": issuer, "attestation-out": attestationOut} {
+		if strings.TrimSpace(value) == "" {
+			return fmt.Errorf("%s is required", name)
+		}
+	}
+	if !validDigest(digest) || !filepath.IsAbs(attestationOut) {
+		return errors.New("verify requires a sha256 digest pin and absolute attestation output")
+	}
+	artifact, err := os.ReadFile(artifactPath)
+	if err != nil {
+		return err
+	}
+	if sha256String(artifact) != digest {
+		return errors.New("verify artifact digest mismatch")
+	}
+	verifyPayload := artifact
+	verifyPath := artifactPath
+	switch artifactKind {
+	case "install-bundle":
+		if strings.TrimSpace(signatureBundle) == "" {
+			return errors.New("signature-bundle is required for install-bundle")
+		}
+		verifyPath = "-"
+	case "install-evidence", "version-catalog":
+		if signatureBundle != "" {
+			return errors.New("external signature-bundle is forbidden for signed envelopes")
+		}
+		var envelope signedEnvelope
+		if err := decodeStrictJSON(artifact, &envelope); err != nil {
+			return fmt.Errorf("parse signed %s envelope: %w", artifactKind, err)
+		}
+		if envelope.SchemaVersion != 2 || envelope.ArtifactType != artifactKind {
+			return errors.New("signed envelope schema version or artifact type is invalid")
+		}
+		verifyPayload, err = base64.StdEncoding.DecodeString(envelope.PayloadBase64)
+		if err != nil {
+			return fmt.Errorf("decode signed payload: %w", err)
+		}
+		if len(envelope.SigstoreBundle) == 0 || string(envelope.SigstoreBundle) == "null" {
+			return errors.New("signed payload has no Sigstore bundle")
+		}
+		temp, err := os.CreateTemp("", "storage-trusted-install-verify-*.json")
+		if err != nil {
+			return err
+		}
+		verifyPath = temp.Name()
+		defer os.Remove(verifyPath)
+		if err := temp.Chmod(0o600); err != nil {
+			temp.Close()
+			return err
+		}
+		if _, err := temp.Write(envelope.SigstoreBundle); err != nil {
+			temp.Close()
+			return err
+		}
+		if err := temp.Close(); err != nil {
+			return err
+		}
+		signatureBundle = verifyPath
+		verifyPath = "-"
+	default:
+		return fmt.Errorf("unsupported artifact kind %q", artifactKind)
+	}
+	stdin := []byte(nil)
+	if verifyPath == "-" {
+		stdin = verifyPayload
+	}
+	if _, err := executor.Run(ctx, stdin, cosign, "verify-blob", "--bundle", signatureBundle, "--certificate-identity", identity, "--certificate-oidc-issuer", issuer, verifyPath); err != nil {
+		return fmt.Errorf("cosign verify canonical %s: %w", artifactKind, err)
+	}
+	attestation := verificationAttestation{SchemaVersion: 1, VerificationMethod: "cosign-verify-blob", ArtifactKind: artifactKind, ArtifactSHA256: digest, CertificateIdentity: identity, CertificateOIDCIssuer: issuer}
+	data, err := json.Marshal(attestation)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(attestationOut, append(data, '\n'), 0o600)
 }
 
 func fatal(err error) {
@@ -144,22 +257,53 @@ func fatal(err error) {
 }
 
 func (i installer) run(ctx context.Context, opts options) (runErr error) {
-	if err := validateOptions(i.now().UTC(), opts); err != nil {
+	if err := validateOptions(opts); err != nil {
 		return err
 	}
+	bundle, err := os.ReadFile(opts.bundle)
+	if err != nil {
+		return err
+	}
+	actualDigest := sha256String(bundle)
+	policyData, err := os.ReadFile(opts.trustPolicyPath)
+	if err != nil {
+		return fmt.Errorf("read fixed trust policy: %w", err)
+	}
+	if sha256String(policyData) != opts.trustPolicyDigest {
+		return errors.New("fixed trust policy digest mismatch")
+	}
+	var policy trustPolicy
+	if err := decodeStrictJSON(policyData, &policy); err != nil {
+		return fmt.Errorf("parse fixed trust policy: %w", err)
+	}
+	if err := validateTrustPolicy(policy); err != nil {
+		return err
+	}
+	var attestationEnvelope signedEnvelope
+	if err := readStrictJSON(opts.attestationPath, &attestationEnvelope); err != nil {
+		return fmt.Errorf("read signed install attestation: %w", err)
+	}
+	var attestation installAttestation
+	if _, err := i.verifyEnvelope(ctx, opts, attestationEnvelope, policy.ReleaseSigner, &attestation); err != nil {
+		return fmt.Errorf("install attestation: %w", err)
+	}
 	ev := evidence{
-		SchemaVersion: 1, Status: "failed",
-		CredentialIssued: opts.issuedAt.UTC().Format(time.RFC3339), CredentialExpires: opts.expiresAt.UTC().Format(time.RFC3339),
-		PreInventory: map[string]json.RawMessage{}, PostInventory: map[string]json.RawMessage{}, Readbacks: map[string]json.RawMessage{},
+		SchemaVersion: 2, Outcome: "failed", BundleSHA256: actualDigest,
+		CredentialIssued: attestation.IssuedAt, CredentialExpires: attestation.ExpiresAt,
+		InstallAttestation: &attestationEnvelope, VersionCatalog: attestation.VersionCatalog,
+		TrustPolicySHA256:            opts.trustPolicyDigest,
+		RuntimeIdentities:            append([]runtimeIdentity(nil), policy.RuntimeIdentities...),
+		ForbiddenAuthorizationMatrix: append([]authorizationCheck(nil), policy.ForbiddenAuthorizationMatrix...),
+		PreInventory:                 map[string]json.RawMessage{}, PostInventory: map[string]json.RawMessage{}, Readbacks: map[string]json.RawMessage{},
 		RollbackInventory: map[string]json.RawMessage{}, Authorization: map[string]string{},
 	}
 	defer func() {
 		if runErr == nil {
-			ev.Status = "succeeded"
+			ev.Outcome = "succeeded"
 		} else {
 			ev.Error = runErr.Error()
 		}
-		if err := writeEvidence(opts.evidencePath, ev); err != nil {
+		if err := i.writeFinalEvidence(ctx, opts, policy, ev); err != nil {
 			runErr = errors.Join(runErr, fmt.Errorf("write evidence: %w", err))
 		}
 	}()
@@ -206,18 +350,9 @@ func (i installer) run(ctx context.Context, opts options) (runErr error) {
 				rollbackErr = errors.Join(rollbackErr, fmt.Errorf("rollback left a different object inventory for %s", permitted.gvr()))
 				continue
 			}
-			for _, desired := range objects {
-				if desired.Permit.gvr() != permitted.gvr() {
-					continue
-				}
-				previous, existed := before[desired.key()]
-				if !existed {
-					continue
-				}
-				var previousBody, restoredBody map[string]any
-				if json.Unmarshal(previous, &previousBody) != nil || json.Unmarshal(after[desired.key()], &restoredBody) != nil ||
-					!reflect.DeepEqual(canonicalBody(previousBody), canonicalBody(restoredBody)) {
-					rollbackErr = errors.Join(rollbackErr, fmt.Errorf("rollback body mismatch for %s", desired.key()))
+			for key, previous := range before {
+				if !sameCanonicalJSON(previous, after[key]) {
+					rollbackErr = errors.Join(rollbackErr, fmt.Errorf("rollback body mismatch for %s", key))
 				}
 			}
 		}
@@ -229,40 +364,58 @@ func (i installer) run(ctx context.Context, opts options) (runErr error) {
 		if runErr != nil && applied {
 			runErr = errors.Join(runErr, rollback())
 		}
-		if _, err := i.exec.Run(ctx, nil, opts.revokeCommand); err != nil {
-			runErr = errors.Join(runErr, fmt.Errorf("revoke external credential: %w", err))
-		} else {
-			ev.CredentialRevoked = true
+		revokeRequest, _ := json.Marshal(map[string]string{
+			"credentialIDHash": attestation.CredentialIDHash,
+			"nonce":            attestation.Nonce,
+			"operationID":      attestation.OperationID,
+		})
+		var adapterErr error
+		if _, err := i.exec.Run(ctx, revokeRequest, opts.revokeCommand); err != nil {
+			adapterErr = fmt.Errorf("revoke external credential adapter: %w", err)
+			ev.RevocationAdapterError = adapterErr.Error()
 		}
-		if _, err := i.exec.Run(ctx, nil, opts.revocationReadbackCommand); err != nil {
-			runErr = errors.Join(runErr, fmt.Errorf("credential revocation readback: %w", err))
-		} else {
-			ev.RevocationReadback = true
+		output, err := i.exec.Run(ctx, revokeRequest, opts.revocationReadbackCommand)
+		if err != nil {
+			runErr = errors.Join(runErr, adapterErr, fmt.Errorf("credential revocation readback: %w", err))
+			return
 		}
+		var envelope signedEnvelope
+		if err := decodeStrictJSON(output, &envelope); err != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("decode signed revocation receipt: %w", err))
+			return
+		}
+		var receipt revocationReceipt
+		if _, err := i.verifyEnvelope(ctx, opts, envelope, policy.RevocationSigner, &receipt); err != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("verify revocation receipt: %w", err))
+			return
+		}
+		if err := validateRevocationReceipt(i.now().UTC(), receipt, policy, attestation, sha256String(revokeRequest)); err != nil {
+			runErr = errors.Join(runErr, adapterErr, err)
+			return
+		}
+		ev.RevocationReceipt = &envelope
 	}()
-	bundle, err := os.ReadFile(opts.bundle)
+	if _, _, err := validateAttestation(i.now().UTC(), policy, attestation, actualDigest, opts.trustPolicyDigest); err != nil {
+		return err
+	}
+	if opts.digest != actualDigest {
+		return fmt.Errorf("bundle digest mismatch: got %s", actualDigest)
+	}
+	kubeTarget, err := i.verifyKubeTarget(ctx, opts, attestation.KubeSystemNamespaceUID)
 	if err != nil {
 		return err
 	}
-	actualDigest := sha256.Sum256(bundle)
-	actualHex := hex.EncodeToString(actualDigest[:])
-	ev.BundleSHA256 = "sha256:" + actualHex
-	if err := writeEvidence(opts.evidencePath, ev); err != nil {
+	ev.KubeTargetReadback = kubeTarget
+	if err := writeUntrustedEvidenceMarker(opts.evidencePath, "install has not reached a sealed terminal outcome"); err != nil {
 		return fmt.Errorf("initialize evidence: %w", err)
-	}
-
-	if opts.digest != "sha256:"+actualHex {
-		return fmt.Errorf("bundle digest mismatch: got sha256:%s", actualHex)
 	}
 	parsedContract, objects, err = parseBundle(bundle)
 	if err != nil {
 		return err
 	}
-	if _, err := i.exec.Run(ctx, nil, opts.cosign, "verify-blob", "--bundle", opts.signatureBundle,
-		"--certificate-identity", opts.certificateIdentity, "--certificate-oidc-issuer", opts.certificateOIDCIssuer, opts.bundle); err != nil {
-		return fmt.Errorf("verify signed bundle: %w", err)
+	if err := requireExplicitKubernetesDefaults(objects); err != nil {
+		return err
 	}
-	ev.SignatureVerified = true
 	if err := i.verifyAuthorization(ctx, opts, parsedContract, objects, &ev); err != nil {
 		return err
 	}
@@ -277,8 +430,14 @@ func (i installer) run(ctx context.Context, opts options) (runErr error) {
 			preBodies[key] = body
 		}
 	}
+	if err := i.verifyRuntimeAuthorization(ctx, opts, policy, "pre-install", &ev); err != nil {
+		return err
+	}
+	if err := rejectRuntimeClusterAdmin(ev.PreInventory, objects, policy.RuntimeIdentities); err != nil {
+		return err
+	}
 
-	if _, err := i.exec.Run(ctx, nil, opts.kubectl, "apply", "--server-side", "--field-manager=gpustack-storage-trusted-installer", "-f", opts.bundle); err != nil {
+	if _, err := i.exec.Run(ctx, bundle, opts.kubectl, "apply", "--server-side", "--field-manager=gpustack-storage-trusted-installer", "-f", "-"); err != nil {
 		applied = true // kubectl apply can partially succeed before returning an error.
 		return fmt.Errorf("apply verified bundle: %w", err)
 	}
@@ -295,19 +454,29 @@ func (i installer) run(ctx context.Context, opts options) (runErr error) {
 			postBodies[key] = body
 		}
 	}
-	if err := rejectUnexpectedAdditions(preBodies, postBodies, objects); err != nil {
+	if err := validateInventoryDelta(preBodies, postBodies, objects); err != nil {
+		return err
+	}
+	if err := i.verifyRuntimeAuthorization(ctx, opts, policy, "post-install", &ev); err != nil {
+		return err
+	}
+	if err := rejectRuntimeClusterAdmin(ev.PostInventory, nil, policy.RuntimeIdentities); err != nil {
 		return err
 	}
 	for _, desired := range objects {
-		raw, exists := postBodies[desired.key()]
-		if !exists {
-			return fmt.Errorf("installed object missing from readback: %s", desired.key())
+		raw, err := i.readObject(ctx, opts, desired)
+		if err != nil {
+			return fmt.Errorf("direct installed object readback %s: %w", desired.key(), err)
 		}
 		var installed map[string]any
 		if err := json.Unmarshal(raw, &installed); err != nil {
 			return err
 		}
-		if !isSubset(canonicalBody(desired.Body), canonicalBody(installed)) {
+		listed, exists := postBodies[desired.key()]
+		if !exists || !sameCanonicalJSON(listed, raw) {
+			return fmt.Errorf("direct readback does not match complete post-inventory: %s", desired.key())
+		}
+		if !reflect.DeepEqual(canonicalBody(desired.Body), canonicalBody(installed)) {
 			return fmt.Errorf("installed body mismatch: %s", desired.key())
 		}
 		ev.Readbacks[desired.key()] = raw
@@ -315,32 +484,72 @@ func (i installer) run(ctx context.Context, opts options) (runErr error) {
 	return nil
 }
 
-func validateOptions(now time.Time, opts options) error {
+func requireExplicitKubernetesDefaults(objects []object) error {
+	for _, item := range objects {
+		switch item.Permit.APIVersion + "/" + item.Permit.Kind {
+		case "apiextensions.k8s.io/v1/CustomResourceDefinition":
+			spec, _ := item.Body["spec"].(map[string]any)
+			conversion, _ := spec["conversion"].(map[string]any)
+			strategy, _ := conversion["strategy"].(string)
+			if strategy != "None" && strategy != "Webhook" {
+				return fmt.Errorf("signed CRD %s must explicitly materialize spec.conversion.strategy", item.Name)
+			}
+			preserveUnknownFields, exists := spec["preserveUnknownFields"].(bool)
+			if !exists || preserveUnknownFields {
+				return fmt.Errorf("signed CRD %s must explicitly materialize spec.preserveUnknownFields=false", item.Name)
+			}
+			names, _ := spec["names"].(map[string]any)
+			singular, _ := names["singular"].(string)
+			listKind, _ := names["listKind"].(string)
+			if singular == "" || listKind == "" {
+				return fmt.Errorf("signed CRD %s must explicitly materialize spec.names singular and listKind", item.Name)
+			}
+		case "apiregistration.k8s.io/v1/APIService":
+			spec, _ := item.Body["spec"].(map[string]any)
+			insecure, exists := spec["insecureSkipTLSVerify"].(bool)
+			if !exists || insecure {
+				return fmt.Errorf("signed APIService %s must explicitly materialize insecureSkipTLSVerify=false", item.Name)
+			}
+		case "admissionregistration.k8s.io/v1/ValidatingWebhookConfiguration":
+			webhooks, _ := item.Body["webhooks"].([]any)
+			for _, raw := range webhooks {
+				webhook, _ := raw.(map[string]any)
+				if _, ok := webhook["namespaceSelector"].(map[string]any); !ok {
+					return fmt.Errorf("signed webhook %s must explicitly materialize namespaceSelector and objectSelector", item.Name)
+				}
+				if _, ok := webhook["objectSelector"].(map[string]any); !ok {
+					return fmt.Errorf("signed webhook %s must explicitly materialize namespaceSelector and objectSelector", item.Name)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validateOptions(opts options) error {
 	for name, value := range map[string]string{
-		"bundle": opts.bundle, "digest": opts.digest, "signature-bundle": opts.signatureBundle,
-		"certificate-identity": opts.certificateIdentity, "certificate-oidc-issuer": opts.certificateOIDCIssuer,
-		"evidence": opts.evidencePath, "revoke-command": opts.revokeCommand,
+		"bundle": opts.bundle, "digest": opts.digest, "install-attestation": opts.attestationPath,
+		"trust-policy": opts.trustPolicyPath, "trust-policy-digest": opts.trustPolicyDigest,
+		"evidence": opts.evidencePath, "catalog-entry": opts.catalogPath,
+		"seal-command": opts.sealCommand, "revoke-command": opts.revokeCommand,
 		"revocation-readback-command": opts.revocationReadbackCommand,
 	} {
 		if strings.TrimSpace(value) == "" {
 			return fmt.Errorf("%s is required", name)
 		}
 	}
-	if !filepath.IsAbs(opts.revokeCommand) || !filepath.IsAbs(opts.revocationReadbackCommand) || !filepath.IsAbs(opts.evidencePath) {
-		return errors.New("revocation commands and evidence path must be external absolute paths")
+	for name, path := range map[string]string{
+		"trust-policy": opts.trustPolicyPath, "install-attestation": opts.attestationPath,
+		"evidence": opts.evidencePath, "catalog-entry": opts.catalogPath,
+		"seal-command": opts.sealCommand, "revoke-command": opts.revokeCommand,
+		"revocation-readback-command": opts.revocationReadbackCommand,
+	} {
+		if !filepath.IsAbs(path) {
+			return fmt.Errorf("%s must be an external absolute path", name)
+		}
 	}
-	window := opts.expiresAt.Sub(opts.issuedAt)
-	if window <= 0 || window > 10*time.Minute {
-		return fmt.Errorf("external credential lifetime %s is not within (0,10m]", window)
-	}
-	if now.Before(opts.issuedAt) || !now.Before(opts.expiresAt) {
-		return errors.New("external install credential is not currently valid")
-	}
-	if !strings.HasPrefix(opts.digest, "sha256:") || len(opts.digest) != len("sha256:")+64 {
-		return errors.New("digest must be a sha256:<64 lowercase hex> pin")
-	}
-	if _, err := hex.DecodeString(strings.TrimPrefix(opts.digest, "sha256:")); err != nil || opts.digest != strings.ToLower(opts.digest) {
-		return errors.New("digest must be a sha256:<64 lowercase hex> pin")
+	if !validDigest(opts.digest) || !validDigest(opts.trustPolicyDigest) {
+		return errors.New("bundle and trust policy digests must be sha256:<64 lowercase hex> pins")
 	}
 	return nil
 }
@@ -381,6 +590,14 @@ func parseBundle(data []byte) (contract, []object, error) {
 		}
 		permits[item.key()] = item
 		gvrs[item.gvr()] = struct{}{}
+	}
+	if len(permits) != len(requiredStoragePermits) {
+		return contract{}, nil, errors.New("signed bundle does not declare the exact permitted GVR set")
+	}
+	for _, required := range requiredStoragePermits {
+		if actual, exists := permits[required.key()]; !exists || actual != required {
+			return contract{}, nil, errors.New("signed bundle does not declare the exact permitted GVR set")
+		}
 	}
 
 	decoder := kyaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 64*1024)
@@ -452,16 +669,66 @@ func containsKey(value any, wanted string) bool {
 	return false
 }
 
+func (i installer) verifyKubeTarget(ctx context.Context, opts options, expectedUID string) (json.RawMessage, error) {
+	output, err := i.exec.Run(ctx, nil, opts.kubectl, "get", "namespace", "kube-system", "-o", "json")
+	if err != nil {
+		return nil, fmt.Errorf("read kube-system identity: %w", err)
+	}
+	var namespace struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name string `json:"name"`
+			UID  string `json:"uid"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(output, &namespace); err != nil {
+		return nil, fmt.Errorf("decode kube-system identity: %w", err)
+	}
+	if namespace.APIVersion != "v1" || namespace.Kind != "Namespace" || namespace.Metadata.Name != "kube-system" || namespace.Metadata.UID != expectedUID {
+		return nil, errors.New("actual kube-system UID does not match signed Backend cluster identity")
+	}
+	var body map[string]any
+	if err := json.Unmarshal(output, &body); err != nil {
+		return nil, err
+	}
+	return json.Marshal(body)
+}
+
 func (i installer) inventory(ctx context.Context, opts options, p permit) (json.RawMessage, error) {
-	output, err := i.exec.Run(ctx, nil, opts.kubectl, "get", p.kubectlResource(), "--all-namespaces", "-o", "json")
+	output, err := i.exec.Run(ctx, nil, opts.kubectl, "get", p.kubectlResource(), "--all-namespaces", "--chunk-size=0", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
 	var list struct {
-		Items []json.RawMessage `json:"items"`
+		APIVersion string            `json:"apiVersion"`
+		Kind       string            `json:"kind"`
+		Metadata   map[string]string `json:"metadata"`
+		Items      []json.RawMessage `json:"items"`
 	}
 	if err := json.Unmarshal(output, &list); err != nil {
 		return nil, fmt.Errorf("decode inventory: %w", err)
+	}
+	if list.APIVersion == "" || list.Kind != "List" || list.Metadata["continue"] != "" {
+		return nil, errors.New("inventory response is paginated or invalid")
+	}
+	seen := map[string]struct{}{}
+	for _, raw := range list.Items {
+		var item map[string]any
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return nil, fmt.Errorf("decode inventory item: %w", err)
+		}
+		metadata, _ := item["metadata"].(map[string]any)
+		name, _ := metadata["name"].(string)
+		namespace, _ := metadata["namespace"].(string)
+		if item["apiVersion"] != p.APIVersion || item["kind"] != p.Kind || name == "" || (p.Scope == "Namespaced") != (namespace != "") {
+			return nil, fmt.Errorf("inventory contains an invalid or wrong-GVR item for %s", p.gvr())
+		}
+		key := (object{Permit: p, Namespace: namespace, Name: name}).key()
+		if _, exists := seen[key]; exists {
+			return nil, fmt.Errorf("inventory contains duplicate identity %s", key)
+		}
+		seen[key] = struct{}{}
 	}
 	var complete map[string]any
 	if err := json.Unmarshal(output, &complete); err != nil {
@@ -472,6 +739,22 @@ func (i installer) inventory(ctx context.Context, opts options, p permit) (json.
 	}
 	canonical, err := json.Marshal(complete)
 	return canonical, err
+}
+
+func (i installer) readObject(ctx context.Context, opts options, item object) (json.RawMessage, error) {
+	args := []string{"get", item.Permit.kubectlResource(), item.Name, "-o", "json"}
+	if item.Namespace != "" {
+		args = append(args, "--namespace", item.Namespace)
+	}
+	output, err := i.exec.Run(ctx, nil, opts.kubectl, args...)
+	if err != nil {
+		return nil, err
+	}
+	var body map[string]any
+	if err := json.Unmarshal(output, &body); err != nil {
+		return nil, fmt.Errorf("decode direct readback: %w", err)
+	}
+	return json.Marshal(body)
 }
 
 func (i installer) verifyAuthorization(ctx context.Context, opts options, parsed contract, objects []object, ev *evidence) error {
@@ -541,6 +824,145 @@ func (i installer) verifyAuthorization(ctx context.Context, opts options, parsed
 	return nil
 }
 
+func (i installer) verifyRuntimeAuthorization(ctx context.Context, opts options, policy trustPolicy, stage string, ev *evidence) error {
+	for _, identity := range policy.RuntimeIdentities {
+		for _, forbidden := range policy.ForbiddenAuthorizationMatrix {
+			args := []string{"auth", "can-i", forbidden.Verb, forbidden.Resource, "--as", identity.Username}
+			switch forbidden.Namespace {
+			case "$runtime":
+				args = append(args, "--namespace", identity.Namespace)
+			case "$cluster":
+			default:
+				return fmt.Errorf("unsupported authorization namespace sentinel %q", forbidden.Namespace)
+			}
+			output, err := i.exec.Run(ctx, nil, opts.kubectl, args...)
+			key := stage + " runtime " + identity.Username + " " + strings.Join(args, " ")
+			if err != nil {
+				return fmt.Errorf("runtime authorization readback %s: %w", key, err)
+			}
+			got := strings.TrimSpace(string(output))
+			ev.Authorization[key] = got
+			if got != "no" {
+				return fmt.Errorf("runtime authorization readback %s = %q, want no", key, got)
+			}
+		}
+	}
+	return nil
+}
+
+func rejectRuntimeClusterAdmin(inventories map[string]json.RawMessage, desired []object, identities []runtimeIdentity) error {
+	clusterRoles := map[string]map[string]any{}
+	roles := map[string]map[string]any{}
+	bindings := []map[string]any{}
+	collect := func(body map[string]any) {
+		metadata, _ := body["metadata"].(map[string]any)
+		name, _ := metadata["name"].(string)
+		namespace, _ := metadata["namespace"].(string)
+		switch body["apiVersion"].(string) + "/" + body["kind"].(string) {
+		case "rbac.authorization.k8s.io/v1/ClusterRole":
+			clusterRoles[name] = body
+		case "rbac.authorization.k8s.io/v1/Role":
+			roles[namespace+"\x00"+name] = body
+		case "rbac.authorization.k8s.io/v1/ClusterRoleBinding", "rbac.authorization.k8s.io/v1/RoleBinding":
+			bindings = append(bindings, body)
+		}
+	}
+	for _, gvr := range []string{"rbac.authorization.k8s.io/v1/clusterroles", "rbac.authorization.k8s.io/v1/clusterrolebindings", "rbac.authorization.k8s.io/v1/roles", "rbac.authorization.k8s.io/v1/rolebindings"} {
+		var list struct {
+			Items []map[string]any `json:"items"`
+		}
+		_ = json.Unmarshal(inventories[gvr], &list)
+		for _, body := range list.Items {
+			collect(body)
+		}
+	}
+	for _, item := range desired {
+		collect(item.Body)
+	}
+	runtime := map[string]struct{}{}
+	for _, identity := range identities {
+		runtime[identity.Namespace+"\x00"+identity.Name] = struct{}{}
+	}
+	for _, binding := range bindings {
+		metadata, _ := binding["metadata"].(map[string]any)
+		bindingNamespace, _ := metadata["namespace"].(string)
+		bound := false
+		subjects, _ := binding["subjects"].([]any)
+		for _, raw := range subjects {
+			subject, _ := raw.(map[string]any)
+			if subject["kind"] != "ServiceAccount" {
+				continue
+			}
+			if _, exists := runtime[fmt.Sprint(subject["namespace"])+"\x00"+fmt.Sprint(subject["name"])]; exists {
+				bound = true
+			}
+		}
+		if !bound {
+			continue
+		}
+		roleRef, _ := binding["roleRef"].(map[string]any)
+		roleName := fmt.Sprint(roleRef["name"])
+		roleKind := fmt.Sprint(roleRef["kind"])
+		var role map[string]any
+		var exists bool
+		if roleKind == "ClusterRole" {
+			role, exists = clusterRoles[roleName]
+		} else if roleKind == "Role" && binding["kind"] == "RoleBinding" {
+			role, exists = roles[bindingNamespace+"\x00"+roleName]
+		}
+		if roleName == "cluster-admin" || !exists || roleIsForbidden(role) {
+			return fmt.Errorf("runtime service account is bound to missing, wildcard, aggregated, or cluster-admin-equivalent %s %q", roleKind, roleName)
+		}
+	}
+	return nil
+}
+
+func roleIsForbidden(role map[string]any) bool {
+	if _, aggregated := role["aggregationRule"]; aggregated {
+		return true
+	}
+	rules, _ := role["rules"].([]any)
+	for _, raw := range rules {
+		rule, _ := raw.(map[string]any)
+		verbs := stringSet(rule["verbs"])
+		resources := stringSet(rule["resources"])
+		apiGroups := stringSet(rule["apiGroups"])
+		nonResourceURLs := stringSet(rule["nonResourceURLs"])
+		if verbs["*"] || resources["*"] || apiGroups["*"] || nonResourceURLs["*"] {
+			return true
+		}
+		for _, forbidden := range requiredForbiddenRuntimeChecks {
+			resource, group := splitKubectlResource(forbidden.Resource)
+			if verbs[forbidden.Verb] && resources[resource] && (group == "" || apiGroups[group]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func stringSet(value any) map[string]bool {
+	result := map[string]bool{}
+	items, _ := value.([]any)
+	for _, item := range items {
+		if text, ok := item.(string); ok {
+			result[text] = true
+		}
+	}
+	return result
+}
+
+func splitKubectlResource(value string) (string, string) {
+	if strings.Contains(value, "/") {
+		return value, ""
+	}
+	parts := strings.SplitN(value, ".", 2)
+	if len(parts) == 2 {
+		return parts[0], parts[1]
+	}
+	return value, ""
+}
+
 func inventoryBodies(p permit, raw json.RawMessage) map[string]json.RawMessage {
 	var list struct {
 		Items []json.RawMessage `json:"items"`
@@ -560,7 +982,7 @@ func inventoryBodies(p permit, raw json.RawMessage) map[string]json.RawMessage {
 	return result
 }
 
-func rejectUnexpectedAdditions(pre, post map[string]json.RawMessage, desired []object) error {
+func validateInventoryDelta(pre, post map[string]json.RawMessage, desired []object) error {
 	allowed := map[string]struct{}{}
 	for _, item := range desired {
 		allowed[item.key()] = struct{}{}
@@ -573,7 +995,27 @@ func rejectUnexpectedAdditions(pre, post map[string]json.RawMessage, desired []o
 			return fmt.Errorf("unexpected object added in permitted GVR: %s", key)
 		}
 	}
+	for key, before := range pre {
+		if _, expected := allowed[key]; expected {
+			continue
+		}
+		after, exists := post[key]
+		if !exists {
+			return fmt.Errorf("unrelated object removed from permitted GVR: %s", key)
+		}
+		if !sameCanonicalJSON(before, after) {
+			return fmt.Errorf("unrelated object changed in permitted GVR: %s", key)
+		}
+	}
 	return nil
+}
+
+func sameCanonicalJSON(left, right json.RawMessage) bool {
+	var leftBody, rightBody map[string]any
+	if json.Unmarshal(left, &leftBody) != nil || json.Unmarshal(right, &rightBody) != nil {
+		return false
+	}
+	return reflect.DeepEqual(canonicalBody(leftBody), canonicalBody(rightBody))
 }
 
 func sameKeys(left, right map[string]json.RawMessage) bool {
@@ -589,11 +1031,39 @@ func sameKeys(left, right map[string]json.RawMessage) bool {
 }
 
 func canonicalBody(body map[string]any) map[string]any {
+	// The normalization boundary is deliberately narrow. Only fields owned by
+	// the API server are stripped; there are currently no accepted safe-default
+	// mutations. All spec, RBAC, pod security, volume, and admission fields must
+	// remain byte-semantically equal to the signed desired object.
 	copyBody := deepCopy(body).(map[string]any)
 	delete(copyBody, "status")
 	if metadata, ok := copyBody["metadata"].(map[string]any); ok {
 		for _, key := range []string{"creationTimestamp", "deletionTimestamp", "generation", "managedFields", "resourceVersion", "selfLink", "uid"} {
 			delete(metadata, key)
+		}
+	}
+	switch fmt.Sprint(copyBody["apiVersion"]) + "/" + fmt.Sprint(copyBody["kind"]) {
+	case "apiextensions.k8s.io/v1/CustomResourceDefinition":
+		if spec, ok := copyBody["spec"].(map[string]any); ok {
+			if _, exists := spec["preserveUnknownFields"]; !exists {
+				spec["preserveUnknownFields"] = false
+			}
+		}
+	case "apiregistration.k8s.io/v1/APIService":
+		if spec, ok := copyBody["spec"].(map[string]any); ok {
+			if _, exists := spec["insecureSkipTLSVerify"]; !exists {
+				spec["insecureSkipTLSVerify"] = false
+			}
+		}
+	case "admissionregistration.k8s.io/v1/ValidatingWebhookConfiguration":
+		webhooks, _ := copyBody["webhooks"].([]any)
+		for _, raw := range webhooks {
+			webhook, _ := raw.(map[string]any)
+			for _, selector := range []string{"namespaceSelector", "objectSelector"} {
+				if _, exists := webhook[selector]; !exists {
+					webhook[selector] = map[string]any{}
+				}
+			}
 		}
 	}
 	return copyBody
@@ -618,41 +1088,106 @@ func deepCopy(value any) any {
 	}
 }
 
-func isSubset(want, got any) bool {
-	switch typedWant := want.(type) {
-	case map[string]any:
-		typedGot, ok := got.(map[string]any)
-		if !ok {
-			return false
-		}
-		for key, child := range typedWant {
-			actual, exists := typedGot[key]
-			if !exists || !isSubset(child, actual) {
-				return false
-			}
-		}
-		return true
-	case []any:
-		typedGot, ok := got.([]any)
-		if !ok || len(typedWant) != len(typedGot) {
-			return false
-		}
-		for index := range typedWant {
-			if !isSubset(typedWant[index], typedGot[index]) {
-				return false
-			}
-		}
-		return true
-	default:
-		return reflect.DeepEqual(want, got)
-	}
+type untrustedEvidenceMarker struct {
+	SchemaVersion int    `json:"schemaVersion"`
+	Outcome       string `json:"outcome"`
+	Trusted       bool   `json:"trusted"`
+	Error         string `json:"error"`
 }
 
-func writeEvidence(path string, ev evidence) error {
-	data, err := json.MarshalIndent(ev, "", "  ")
+func writeUntrustedEvidenceMarker(path, reason string) error {
+	data, err := json.MarshalIndent(untrustedEvidenceMarker{SchemaVersion: 2, Outcome: "failed", Trusted: false, Error: reason}, "", "  ")
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
 	return os.WriteFile(path, data, 0o600)
+}
+
+type catalogEntry struct {
+	SchemaVersion  int            `json:"schemaVersion"`
+	VersionCatalog versionCatalog `json:"versionCatalog"`
+	BundleSHA256   string         `json:"bundleSHA256"`
+	EvidenceSHA256 string         `json:"sealedEvidenceSHA256"`
+	PermittedGVRs  []permit       `json:"permittedGVRs"`
+}
+
+func (i installer) writeFinalEvidence(ctx context.Context, opts options, policy trustPolicy, ev evidence) (resultErr error) {
+	if ev.Outcome == "succeeded" {
+		defer func() {
+			if resultErr == nil {
+				return
+			}
+			if err := os.Remove(opts.catalogPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				resultErr = errors.Join(resultErr, fmt.Errorf("remove stale success catalog after finalization failure: %w", err))
+			}
+			if err := writeUntrustedEvidenceMarker(opts.evidencePath, "successful install evidence finalization failed"); err != nil {
+				resultErr = errors.Join(resultErr, fmt.Errorf("write untrusted evidence marker after finalization failure: %w", err))
+			}
+		}()
+	}
+	if ev.Outcome == "succeeded" && (ev.InstallAttestation == nil || ev.RevocationReceipt == nil) {
+		return errors.New("success evidence cannot be sealed without signed install and revocation artifacts")
+	}
+	if ev.Outcome != "succeeded" {
+		if err := os.Remove(opts.catalogPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			_ = writeUntrustedEvidenceMarker(opts.evidencePath, "failed to remove stale success catalog")
+			return fmt.Errorf("remove stale success catalog: %w", err)
+		}
+	}
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	bundle, err := i.exec.Run(ctx, payload, opts.sealCommand)
+	if err != nil {
+		_ = writeUntrustedEvidenceMarker(opts.evidencePath, "evidence sealing failed")
+		return fmt.Errorf("seal evidence: %w", err)
+	}
+	if !json.Valid(bundle) {
+		_ = writeUntrustedEvidenceMarker(opts.evidencePath, "evidence sealing returned invalid output")
+		return errors.New("seal command did not return a Sigstore bundle JSON document")
+	}
+	envelope := signedEnvelope{SchemaVersion: 2, ArtifactType: "install-evidence", PayloadBase64: base64.StdEncoding.EncodeToString(payload), SigstoreBundle: json.RawMessage(bundle)}
+	var verified evidence
+	if _, err := i.verifyEnvelope(ctx, opts, envelope, policy.ReleaseSigner, &verified); err != nil {
+		_ = writeUntrustedEvidenceMarker(opts.evidencePath, "sealed evidence verification failed")
+		return fmt.Errorf("verify sealed evidence: %w", err)
+	}
+	sealed, err := json.MarshalIndent(envelope, "", "  ")
+	if err != nil {
+		return err
+	}
+	sealed = append(sealed, '\n')
+	if err := os.WriteFile(opts.evidencePath, sealed, 0o600); err != nil {
+		return err
+	}
+	if ev.Outcome != "succeeded" {
+		return nil
+	}
+	entry := catalogEntry{
+		SchemaVersion: 2, VersionCatalog: ev.VersionCatalog, BundleSHA256: ev.BundleSHA256,
+		EvidenceSHA256: sha256String(sealed), PermittedGVRs: append([]permit(nil), requiredStoragePermits...),
+	}
+	catalogPayload, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	catalogBundle, err := i.exec.Run(ctx, catalogPayload, opts.sealCommand)
+	if err != nil {
+		return fmt.Errorf("seal exact-version catalog: %w", err)
+	}
+	if !json.Valid(catalogBundle) {
+		return errors.New("seal command did not return a catalog Sigstore bundle JSON document")
+	}
+	catalogEnvelope := signedEnvelope{SchemaVersion: 2, ArtifactType: "version-catalog", PayloadBase64: base64.StdEncoding.EncodeToString(catalogPayload), SigstoreBundle: json.RawMessage(catalogBundle)}
+	var verifiedCatalog catalogEntry
+	if _, err := i.verifyEnvelope(ctx, opts, catalogEnvelope, policy.ReleaseSigner, &verifiedCatalog); err != nil {
+		return fmt.Errorf("verify sealed exact-version catalog: %w", err)
+	}
+	data, err := json.MarshalIndent(catalogEnvelope, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(opts.catalogPath, append(data, '\n'), 0o600)
 }

@@ -1,4 +1,4 @@
-{{- if .Values.storageAPI.enabled }}
+{{- if and .Values.storageAPI.enabled (not .Values.storageAPI.externalInstallOwnership) }}
 {{- $namespace := default (include "gpustack-operator.namespace" .) .Values.storageAPI.releaseNamespace }}
 {{- $worker := include "gpustack-operator.worker.fullname" . }}
 {{- range $suffix := list "topology" "probe" "backend" "unmounter" }}

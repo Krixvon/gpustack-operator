@@ -15,6 +15,9 @@ cleanupOnUninstall: false
 storageAPI:
   enabled: false
   admissionRuntimeReady: false
+  # -- Do not render storage objects already owned by an externally applied,
+  # signed install bundle. The worker Deployment and Service remain chart-owned.
+  externalInstallOwnership: false
   # -- Namespace that owns Observation, PlacementSnapshot, and their quota.
   # Empty uses the chart's resolved namespace.
   releaseNamespace: ""
