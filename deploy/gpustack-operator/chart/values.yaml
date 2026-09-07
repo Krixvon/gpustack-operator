@@ -22,6 +22,25 @@ storageAPI:
   caBundlePEM: ""
   # -- Current operator leader-election Lease protected by admission.
   leaderLeaseName: worker.gpustack.ai
+  # -- Dedicated node-local receipt producer. It remains separately default-off
+  # until the terminalization call order supplies a live kubelet NFS mount.
+  unmounter:
+    enabled: false
+    # -- Host kubelet root used to identify exact CSI NFS mount targets.
+    kubeletRoot: /var/lib/kubelet
+    # -- Durable per-node journal hostPath for restart-safe unmount attempts.
+    journalDir: /var/lib/gpustack/storage-unmounter
+    # -- Whole intent reconciliation deadline; values above 10s are rejected.
+    operationTimeout: 10s
+    resources:
+      limits:
+        cpu: 200m
+        memory: 128Mi
+      requests:
+        cpu: 10m
+        memory: 32Mi
+    tolerations:
+      - operator: Exists
 
 # -- Global values shared across the chart and its subcharts.
 global:

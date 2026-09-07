@@ -90,20 +90,28 @@ func newFixture(t *testing.T) *fixture {
 		Spec: workerv1alpha1.InstanceSpec{Stop: &stop, Volume: workerv1alpha1.InstanceVolume{
 			Persistent: &core.LocalObjectReference{Name: "pv-a"},
 		}},
-		Status: workerv1alpha1.InstanceStatus{Phase: "Stopped", NodeName: "node-a"},
+		Status: workerv1alpha1.InstanceStatus{Phase: "Ready", NodeName: "node-a"},
 	}
+	controller := true
+	pod := &core.Pod{ObjectMeta: meta.ObjectMeta{
+		Namespace: "workload", Name: "raw-instance", UID: "pod-uid", ResourceVersion: "pod-rv",
+		OwnerReferences: []meta.OwnerReference{{
+			APIVersion: "worker.gpustack.ai/v1alpha1", Kind: "Instance", Name: "raw-instance",
+			UID: "instance-uid", Controller: &controller,
+		}},
+	}}
 	pv := &workerv1.InstancePersistentVolume{ObjectMeta: meta.ObjectMeta{
 		Namespace: "workload", Name: "pv-a", UID: "pv-uid", ResourceVersion: "21",
 	}}
 	node := &core.Node{ObjectMeta: meta.ObjectMeta{
 		Name: "node-a", UID: "node-uid", ResourceVersion: "22", Labels: map[string]string{identityLabel: "node-public-a"},
 	}}
-	clients := kubefake.NewSimpleClientset(lease, snapshot, instance, pv, node)
+	clients := kubefake.NewSimpleClientset(lease, snapshot, instance, pv, node, pod)
 	carriers := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	binding := storage.NFSTerminalBinding{
 		ContractVersion: 1, PublicationGeneration: 2, LeaseUID: "lease-uid", LeaseResourceVersion: "10", FenceEpoch: 7,
 		HolderIdentity: holder, InstancePublicID: instanceID, InstanceUID: "instance-uid", RelationshipPublicID: "relationship-a",
-		PVUID: "pv-uid", OwnerPodUIDs: []string{}, NodePublicID: "node-public-a", NodeUID: "node-uid",
+		PVUID: "pv-uid", OwnerPodUIDs: []string{"pod-uid"}, NodePublicID: "node-public-a", NodeUID: "node-uid",
 	}
 	backend := &backendFixture{state: placementadmission.PublicationReadback{
 		InstancePublicID: instanceID, RelationshipPublicID: "relationship-a", ReservationState: "current", PublicationGeneration: 2,
@@ -133,6 +141,21 @@ func newFixture(t *testing.T) *fixture {
 	return &fixture{
 		h: h, clients: clients, carriers: carriers, backend: backend, fence: fence,
 		binding: binding, name: carrierName(instanceID, 7),
+	}
+}
+
+func terminalizeFixture(t *testing.T, f *fixture) {
+	t.Helper()
+	if err := f.clients.CoreV1().Pods("workload").Delete(context.Background(), "raw-instance", meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	instance, err := f.clients.WorkerV1alpha1().Instances("workload").Get(context.Background(), "raw-instance", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance.Status.Phase, instance.Status.NodeName = "Stopped", ""
+	if _, err = f.clients.WorkerV1alpha1().Instances("workload").Update(context.Background(), instance, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -213,6 +236,7 @@ func TestHandleCurrentIntentAndNodeBoundReceipt(t *testing.T) {
 		t.Fatal("current Backend intent denied", response.Result)
 	}
 	storeIntent(t, f)
+	terminalizeFixture(t, f)
 	receiptObject := objectMap(receiptKind, "release", f.name, f.binding)
 	receiptObject["spec"].(map[string]any)["intentUID"] = "intent-uid"
 	receipt := request(t, receiptKind, receiptObject)
@@ -271,6 +295,7 @@ func TestReceiptRequiresLiveIntentAndExactNodeToken(t *testing.T) {
 			if test.name != "missing intent" {
 				storeIntent(t, f)
 			}
+			terminalizeFixture(t, f)
 			object := objectMap(receiptKind, "release", f.name, f.binding)
 			object["spec"].(map[string]any)["intentUID"] = "intent-uid"
 			req := request(t, receiptKind, object)
@@ -382,7 +407,7 @@ func TestConfigurationRegistersAllTerminalOperationsFailClosed(t *testing.T) {
 	if got, want := webhook.Rules[0].Operations, []admreg.OperationType{admreg.OperationAll}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("operations %v, want %v", got, want)
 	}
-	if got, want := webhook.Rules[0].Rule.Resources, []string{
+	if got, want := webhook.Rules[0].Resources, []string{
 		"nfsdetachintents", "nfsdetachintents/*", "nfsunmountreceipts", "nfsunmountreceipts/*",
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("resources %v, want %v", got, want)
@@ -404,7 +429,7 @@ func TestEveryBindingIsLiveAndExact(t *testing.T) {
 		{"instance uid", "instanceUID", "other"},
 		{"relationship", "relationshipPublicID", "other"},
 		{"pv uid", "pvUID", "other"},
-		{"owner pods", "ownerPodUIDs", []string{"pod-uid"}},
+		{"owner pods", "ownerPodUIDs", []string{}},
 		{"node public", "nodePublicID", "other"},
 		{"node uid", "nodeUID", "other"},
 	}

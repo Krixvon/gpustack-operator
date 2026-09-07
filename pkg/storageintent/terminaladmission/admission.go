@@ -90,7 +90,7 @@ func (h *Handler) Handle(ctx context.Context, req admission.Request) admission.R
 			return deny
 		}
 	}
-	if !h.matchesCurrentBinding(ctx, binding, boundNodeName, boundNodeUID) {
+	if !h.matchesCurrentBinding(ctx, kind, binding, boundNodeName, boundNodeUID) {
 		return deny
 	}
 	if ctx.Err() != nil {
@@ -178,8 +178,9 @@ func carrierName(instance string, epoch int64) string {
 	return name + suffix
 }
 
-func (h *Handler) matchesCurrentBinding(ctx context.Context, binding storage.NFSTerminalBinding, nodeName, nodeUID string) bool {
-	if binding.ContractVersion != 1 || binding.HolderIdentity != "backend-publisher/"+binding.InstancePublicID {
+func (h *Handler) matchesCurrentBinding(ctx context.Context, kind string, binding storage.NFSTerminalBinding, nodeName, nodeUID string) bool {
+	if binding.ContractVersion != 1 || binding.HolderIdentity != "backend-publisher/"+binding.InstancePublicID ||
+		len(binding.OwnerPodUIDs) == 0 {
 		return false
 	}
 	state, err := h.deps.Backend.ReadPublication(ctx, binding.InstancePublicID)
@@ -218,8 +219,12 @@ func (h *Handler) matchesCurrentBinding(ctx context.Context, binding storage.NFS
 		fence.Request.FenceEpoch != binding.FenceEpoch || fence.Request.TargetGeneration != binding.PublicationGeneration {
 		return false
 	}
+	boundNodeName, ok := eligibleNodeName(state.Committed.Spec.EligibleNodes, binding)
+	if !ok || (nodeName != "" && (nodeName != boundNodeName || nodeUID != binding.NodeUID)) {
+		return false
+	}
 	instance, ok := h.currentInstance(ctx, namespace, binding.InstanceUID)
-	if !ok || instance.Spec.Stop == nil || !*instance.Spec.Stop || instance.Status.Phase != "Stopped" || instance.Status.NodeName == "" ||
+	if !ok || instance.Spec.Stop == nil || !*instance.Spec.Stop ||
 		instance.Spec.Volume.Persistent == nil || instance.Spec.Volume.Persistent.Name == "" {
 		return false
 	}
@@ -227,31 +232,49 @@ func (h *Handler) matchesCurrentBinding(ctx context.Context, binding storage.NFS
 	if err != nil || pv == nil || pv.Namespace != namespace || pv.DeletionTimestamp != nil || string(pv.UID) != binding.PVUID {
 		return false
 	}
-	node, err := h.deps.Clients.CoreV1().Nodes().Get(ctx, instance.Status.NodeName, meta.GetOptions{})
+	node, err := h.deps.Clients.CoreV1().Nodes().Get(ctx, boundNodeName, meta.GetOptions{})
 	if err != nil || node == nil || node.DeletionTimestamp != nil || string(node.UID) != binding.NodeUID ||
-		node.Labels[identityLabel] != binding.NodePublicID || (nodeName != "" && (node.Name != nodeName || string(node.UID) != nodeUID)) {
-		return false
-	}
-	matchedNode := false
-	for _, eligible := range state.Committed.Spec.EligibleNodes {
-		if eligible.Name != node.Name {
-			continue
-		}
-		if matchedNode || eligible.PublicID != binding.NodePublicID || eligible.UID != binding.NodeUID ||
-			eligible.IdentityLabelValue != binding.NodePublicID {
-			return false
-		}
-		matchedNode = true
-	}
-	if !matchedNode {
+		node.Labels[identityLabel] != binding.NodePublicID {
 		return false
 	}
 	owners, ok := h.ownerPods(ctx, namespace, instance.Name, binding.InstanceUID)
-	if !ok || !reflect.DeepEqual(owners, binding.OwnerPodUIDs) {
+	if !ok {
+		return false
+	}
+	switch kind {
+	case intentKind:
+		if (instance.Status.Phase != "Ready" && instance.Status.Phase != "Stopping" && instance.Status.Phase != "Deleting") ||
+			instance.Status.NodeName != boundNodeName || !reflect.DeepEqual(owners, binding.OwnerPodUIDs) {
+			return false
+		}
+	case receiptKind:
+		if instance.Status.Phase != "Stopped" || len(owners) != 0 {
+			return false
+		}
+	default:
 		return false
 	}
 	latest, err := h.deps.Clients.CoordinationV1().Leases(h.config.ReleaseNamespace).Get(ctx, name, meta.GetOptions{})
 	return err == nil && reflect.DeepEqual(latest, lease)
+}
+
+func eligibleNodeName(nodes []storage.NFSEligibleNode, binding storage.NFSTerminalBinding) (string, bool) {
+	name := ""
+	for _, node := range nodes {
+		matchesPublic := node.PublicID == binding.NodePublicID
+		matchesUID := node.UID == binding.NodeUID
+		if matchesPublic != matchesUID {
+			return "", false
+		}
+		if !matchesPublic {
+			continue
+		}
+		if name != "" || node.Name == "" || node.IdentityLabelValue != binding.NodePublicID {
+			return "", false
+		}
+		name = node.Name
+	}
+	return name, name != ""
 }
 
 func (h *Handler) currentInstance(ctx context.Context, namespace, uid string) (*worker.Instance, bool) {

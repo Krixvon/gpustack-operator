@@ -218,7 +218,7 @@ RUN <<EOF
         iproute2 iputils-ping ifstat net-tools dnsutils pciutils ipmitool \
         procps sysstat glances htop numactl \
         vim jq bc tree gosu tini \
-        logrotate cron netcat-openbsd \
+        logrotate cron netcat-openbsd util-linux mount \
         libgpgme11t64 libassuan0 libbtrfs0 libdevmapper1.02.1 \
         libdrm2 libdrm-amdgpu1
 

@@ -30,6 +30,46 @@
         "releaseNamespace": {
           "default": "",
           "type": "string"
+        },
+        "unmounter": {
+          "properties": {
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "journalDir": {
+              "default": "/var/lib/gpustack/storage-unmounter",
+              "minLength": 2,
+              "type": "string"
+            },
+            "kubeletRoot": {
+              "default": "/var/lib/kubelet",
+              "minLength": 2,
+              "type": "string"
+            },
+            "operationTimeout": {
+              "default": "10s",
+              "type": "string"
+            },
+            "resources": {
+              "type": "object"
+            },
+            "tolerations": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "enabled",
+            "kubeletRoot",
+            "journalDir",
+            "operationTimeout",
+            "resources",
+            "tolerations"
+          ],
+          "type": "object"
         }
       },
       "required": [
@@ -37,7 +77,8 @@
         "admissionRuntimeReady",
         "releaseNamespace",
         "caBundlePEM",
-        "leaderLeaseName"
+        "leaderLeaseName",
+        "unmounter"
       ],
       "type": "object"
     },

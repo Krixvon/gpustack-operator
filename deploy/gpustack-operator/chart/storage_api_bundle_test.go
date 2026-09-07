@@ -3,6 +3,7 @@ package chart_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"sort"
@@ -29,6 +30,10 @@ func TestStorageAPIValuesSchemaDeclaresDarkDefaults(t *testing.T) {
 	storage := properties["storageAPI"].(map[string]any)["properties"].(map[string]any)
 	if storage["enabled"].(map[string]any)["default"] != false || storage["admissionRuntimeReady"].(map[string]any)["default"] != false {
 		t.Fatal("storage API schema must remain default dark")
+	}
+	unmounter := storage["unmounter"].(map[string]any)["properties"].(map[string]any)
+	if unmounter["enabled"].(map[string]any)["default"] != false {
+		t.Fatal("node-local unmounter must remain separately default dark")
 	}
 }
 
@@ -125,32 +130,9 @@ func TestStorageAPIBundleRendersExactExternalContract(t *testing.T) {
 	if !strings.Contains(output, "--external-api-services") {
 		t.Fatal("runtime worker did not cede APIService ownership to the external bundle")
 	}
-}
-
-type rbacDocument struct {
-	Kind     string `json:"kind"`
-	Metadata struct {
-		Name string `json:"name"`
-	} `json:"metadata"`
-	Rules []rbacv1.PolicyRule `json:"rules"`
-}
-
-func renderedRoles(t *testing.T, output string) map[string][]rbacv1.PolicyRule {
-	t.Helper()
-	roles := map[string][]rbacv1.PolicyRule{}
-	decoder := kyaml.NewYAMLOrJSONDecoder(bytes.NewBufferString(output), 4096)
-	for {
-		var doc rbacDocument
-		if err := decoder.Decode(&doc); err == io.EOF {
-			break
-		} else if err != nil {
-			t.Fatal(err)
-		}
-		if doc.Kind == "Role" || doc.Kind == "ClusterRole" {
-			roles[doc.Metadata.Name] = append(roles[doc.Metadata.Name], doc.Rules...)
-		}
+	if strings.Contains(output, "kind: DaemonSet") {
+		t.Fatal("storage API enablement implicitly enabled the node-local unmounter")
 	}
-	return roles
 }
 
 func canI(rules []rbacv1.PolicyRule, group, resource, verb string) bool {
@@ -187,7 +169,7 @@ func boundRulesForServiceAccount(t *testing.T, output, serviceAccount string) []
 	decoder := kyaml.NewYAMLOrJSONDecoder(bytes.NewBufferString(output), 4096)
 	for {
 		var document authorizationDocument
-		if err := decoder.Decode(&document); err == io.EOF {
+		if err := decoder.Decode(&document); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
 			t.Fatal(err)
@@ -271,6 +253,14 @@ func TestStorageRuntimeRolesProvePositiveAndNegativeAuthorization(t *testing.T) 
 		{"test-gpustack-operator-worker-storage-unmounter", "storage.gpustack.ai", "nfsunmountreceipts", "create", true},
 		{"test-gpustack-operator-worker-storage-unmounter", "storage.gpustack.ai", "nfsunmountreceipts", "update", false},
 		{"test-gpustack-operator-worker-storage-unmounter", "storage.gpustack.ai", "nfsunmountreceipts", "delete", false},
+		{"test-gpustack-operator-worker-storage-unmounter", "coordination.k8s.io", "leases", "get", true},
+		{"test-gpustack-operator-worker-storage-unmounter", "", "nodes", "get", true},
+		{"test-gpustack-operator-worker-storage-unmounter", "", "persistentvolumes", "list", true},
+		{"test-gpustack-operator-worker-storage-unmounter", "", "pods", "list", true},
+		{"test-gpustack-operator-worker-storage-unmounter", "", "pods", "watch", false},
+		{"test-gpustack-operator-worker-storage-unmounter", "", "pods/log", "get", false},
+		{"test-gpustack-operator-worker-storage-unmounter", "", "pods/exec", "create", false},
+		{"test-gpustack-operator-worker-storage-unmounter", "", "secrets", "get", false},
 		{"test-gpustack-operator-worker", "storage.gpustack.ai", "nfsplacementsnapshots", "get", true},
 		{"test-gpustack-operator-worker", "storage.gpustack.ai", "nfsdetachintents", "get", true},
 		{"test-gpustack-operator-worker", "storage.gpustack.ai", "nfsunmountreceipts", "get", true},
@@ -280,6 +270,25 @@ func TestStorageRuntimeRolesProvePositiveAndNegativeAuthorization(t *testing.T) 
 	} {
 		if got := canI(boundRulesForServiceAccount(t, output, tc.role), tc.group, tc.resource, tc.verb); got != tc.want {
 			t.Errorf("role %s can-i %s %s.%s = %v, want %v", tc.role, tc.verb, tc.resource, tc.group, got, tc.want)
+		}
+	}
+}
+
+func TestStorageUnmountDaemonSetIsExplicitAndNodeLocal(t *testing.T) {
+	values := enabledValues()
+	values["storageAPI"].(map[string]any)["unmounter"] = map[string]any{"enabled": true}
+	output, err := render(t, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, exact := range []string{
+		"kind: DaemonSet", "name: test-gpustack-operator-worker-storage-unmounter", "hostPID: true",
+		"serviceAccountName: test-gpustack-operator-worker-storage-unmounter", "privileged: true",
+		"- storage-unmounter", "- --node-name=$(KUBERNETES_NODE_NAME)", "- --operation-timeout=10s",
+		"path: /var/lib/gpustack/storage-unmounter", "type: DirectoryOrCreate",
+	} {
+		if !strings.Contains(output, exact) {
+			t.Errorf("unmounter render missing %q", exact)
 		}
 	}
 }
