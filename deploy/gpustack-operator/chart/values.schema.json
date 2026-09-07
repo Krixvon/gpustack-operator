@@ -27,6 +27,35 @@
           "minLength": 1,
           "type": "string"
         },
+        "probe": {
+          "properties": {
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "mountRoot": {
+              "default": "/run/gpustack/storage-probe",
+              "minLength": 2,
+              "type": "string"
+            },
+            "resources": {
+              "type": "object"
+            },
+            "tolerations": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "enabled",
+            "mountRoot",
+            "resources",
+            "tolerations"
+          ],
+          "type": "object"
+        },
         "releaseNamespace": {
           "default": "",
           "type": "string"
@@ -78,6 +107,7 @@
         "releaseNamespace",
         "caBundlePEM",
         "leaderLeaseName",
+        "probe",
         "unmounter"
       ],
       "type": "object"

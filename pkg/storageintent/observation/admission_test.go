@@ -18,6 +18,7 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apiserver/pkg/authentication/serviceaccount"
 	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
@@ -78,7 +79,12 @@ func requestFor(t *testing.T, body map[string]any) admission.Request {
 		UID: "request-a", Name: fixtureBody()["metadata"].(map[string]any)["name"].(string), Namespace: "release-a",
 		Kind:      meta.GroupVersionKind{Group: storage.GroupName, Version: "v1alpha1", Kind: observationKind},
 		Resource:  meta.GroupVersionResource{Group: storage.GroupName, Version: "v1alpha1", Resource: observationResource},
-		Operation: admissionv1.Create, UserInfo: authenticationv1.UserInfo{Username: fixtureConfig().ProbeServiceAccount.username()},
+		Operation: admissionv1.Create, UserInfo: authenticationv1.UserInfo{
+			Username: fixtureConfig().ProbeServiceAccount.username(),
+			Extra: map[string]authenticationv1.ExtraValue{
+				serviceaccount.NodeNameKey: {"node-a"}, serviceaccount.NodeUIDKey: {"node-uid-a"},
+			},
+		},
 		Object: runtime.RawExtension{Raw: raw},
 	}}
 }
@@ -109,6 +115,12 @@ func TestAdmissionOperationIdentityAndNamespace(t *testing.T) {
 			r.UserInfo.Groups = []string{"system:masters"}
 		}, false},
 		{"anonymous", func(r *admission.Request) { r.UserInfo = authenticationv1.UserInfo{} }, false},
+		{"missing node-bound token", func(r *admission.Request) { r.UserInfo.Extra = nil }, false},
+		{"foreign node-bound name", func(r *admission.Request) { r.UserInfo.Extra[serviceaccount.NodeNameKey] = []string{"other"} }, false},
+		{"foreign node-bound UID", func(r *admission.Request) { r.UserInfo.Extra[serviceaccount.NodeUIDKey] = []string{"other"} }, false},
+		{"ambiguous node-bound token", func(r *admission.Request) {
+			r.UserInfo.Extra[serviceaccount.NodeNameKey] = []string{"node-a", "other"}
+		}, false},
 		{"Backend DELETE malformed old body", func(r *admission.Request) {
 			r.Operation = admissionv1.Delete
 			r.UserInfo.Username = fixtureConfig().BackendServiceAccount.username()

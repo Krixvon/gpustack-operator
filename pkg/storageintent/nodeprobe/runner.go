@@ -28,8 +28,8 @@ type Dependencies struct {
 }
 
 // Runner owns bounded state for one Probe on one local node. The mutex protects
-// this instance's pending object only; TargetGuard is the separate distributed
-// prerequisite and has no production implementation in this package.
+// this instance's pending object; TargetGuard supplies the separate distributed
+// fence across Pod replacement and concurrent Probe generations.
 type Runner struct {
 	config       Config
 	deps         Dependencies

@@ -31,6 +31,10 @@ func TestStorageAPIValuesSchemaDeclaresDarkDefaults(t *testing.T) {
 	if storage["enabled"].(map[string]any)["default"] != false || storage["admissionRuntimeReady"].(map[string]any)["default"] != false {
 		t.Fatal("storage API schema must remain default dark")
 	}
+	probe := storage["probe"].(map[string]any)["properties"].(map[string]any)
+	if probe["enabled"].(map[string]any)["default"] != false {
+		t.Fatal("node-local probe must remain separately default dark")
+	}
 	unmounter := storage["unmounter"].(map[string]any)["properties"].(map[string]any)
 	if unmounter["enabled"].(map[string]any)["default"] != false {
 		t.Fatal("node-local unmounter must remain separately default dark")
@@ -239,9 +243,22 @@ func TestStorageRuntimeRolesProvePositiveAndNegativeAuthorization(t *testing.T) 
 	}{
 		{"test-gpustack-operator-worker-storage-topology", "", "nodes", "patch", true},
 		{"test-gpustack-operator-worker-storage-topology", "storage.gpustack.ai", "nfsreachabilityobservations", "create", false},
-		{"test-gpustack-operator-worker-storage-probe", "storage.gpustack.ai", "nfsreachabilityprobes", "watch", true},
+		{"test-gpustack-operator-worker-storage-probe", "storage.gpustack.ai", "nfsreachabilityprobes", "get", true},
+		{"test-gpustack-operator-worker-storage-probe", "storage.gpustack.ai", "nfsreachabilityprobes", "list", true},
+		{"test-gpustack-operator-worker-storage-probe", "storage.gpustack.ai", "nfsreachabilityprobes", "watch", false},
+		{"test-gpustack-operator-worker-storage-probe", "worker.gpustack.ai", "instancepersistentvolumetypes", "get", true},
+		{"test-gpustack-operator-worker-storage-probe", "", "nodes", "get", true},
+		{"test-gpustack-operator-worker-storage-probe", "", "pods", "get", true},
+		{"test-gpustack-operator-worker-storage-probe", "", "pods", "list", false},
+		{"test-gpustack-operator-worker-storage-probe", "", "resourcequotas", "list", true},
+		{"test-gpustack-operator-worker-storage-probe", "storage.gpustack.ai", "nfsreachabilityobservations", "list", true},
 		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "create", true},
+		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "update", true},
+		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "patch", false},
+		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "delete", false},
 		{"test-gpustack-operator-worker-storage-probe", "storage.gpustack.ai", "nfsreachabilityobservations", "delete", false},
+		{"test-gpustack-operator-worker-storage-probe", "", "secrets", "get", false},
+		{"test-gpustack-operator-worker-storage-probe", "", "pods/exec", "create", false},
 		{"test-gpustack-operator-worker-storage-backend", "storage.gpustack.ai", "nfsplacementsnapshots", "update", true},
 		{"test-gpustack-operator-worker-storage-backend", "storage.gpustack.ai", "nfsreachabilityobservations", "create", false},
 		{"test-gpustack-operator-worker-storage-backend", "storage.gpustack.ai", "nfsdetachintents", "create", true},
@@ -271,6 +288,31 @@ func TestStorageRuntimeRolesProvePositiveAndNegativeAuthorization(t *testing.T) 
 		if got := canI(boundRulesForServiceAccount(t, output, tc.role), tc.group, tc.resource, tc.verb); got != tc.want {
 			t.Errorf("role %s can-i %s %s.%s = %v, want %v", tc.role, tc.verb, tc.resource, tc.group, got, tc.want)
 		}
+	}
+}
+
+func TestStorageProbeDaemonSetIsExplicitExactlyOncePerIdentityNode(t *testing.T) {
+	values := enabledValues()
+	values["storageAPI"].(map[string]any)["probe"] = map[string]any{"enabled": true}
+	output, err := render(t, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := strings.Count(output, "kind: DaemonSet"); count != 1 {
+		t.Fatalf("probe enablement rendered %d DaemonSets", count)
+	}
+	for _, exact := range []string{
+		"name: test-gpustack-operator-worker-storage-probe", "serviceAccountName: test-gpustack-operator-worker-storage-probe",
+		"key: storage.gpustack.ai/node-public-id", "operator: Exists", "maxSurge: 0", "hostNetwork: false", "hostPID: false",
+		"- storage-node-probe", "- --pod-uid=$(KUBERNETES_POD_UID)", "- --mount-root=/run/gpustack/storage-probe",
+		"privileged: false", "allowPrivilegeEscalation: false", "add: [SYS_ADMIN]", "type: Unconfined", "emptyDir: {}",
+	} {
+		if !strings.Contains(output, exact) {
+			t.Errorf("probe render missing %q", exact)
+		}
+	}
+	if strings.Contains(output, "cluster-admin") {
+		t.Fatal("probe received cluster-admin")
 	}
 }
 

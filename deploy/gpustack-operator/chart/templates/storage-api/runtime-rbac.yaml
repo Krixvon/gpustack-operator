@@ -38,11 +38,14 @@ metadata:
   name: {{ $worker }}-storage-probe
 rules:
   - apiGroups: [""]
-    resources: ["nodes", "pods"]
+    resources: ["nodes"]
     verbs: ["get"]
   - apiGroups: ["storage.gpustack.ai"]
     resources: ["nfsreachabilityprobes"]
-    verbs: ["get", "list", "watch"]
+    verbs: ["get", "list"]
+  - apiGroups: ["worker.gpustack.ai"]
+    resources: ["instancepersistentvolumetypes"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -63,12 +66,18 @@ metadata:
   name: {{ $worker }}-storage-probe
   namespace: {{ $namespace }}
 rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["resourcequotas"]
+    verbs: ["list"]
   - apiGroups: ["storage.gpustack.ai"]
     resources: ["nfsreachabilityobservations"]
-    verbs: ["get", "create"]
+    verbs: ["get", "list", "create"]
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+    verbs: ["get", "create", "update"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

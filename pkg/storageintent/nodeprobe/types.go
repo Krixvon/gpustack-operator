@@ -1,5 +1,4 @@
-// Package nodeprobe is an unwired, default-off node-local observation transport.
-// It contains no NFS checker, distributed fence, installer, or runtime launcher.
+// Package nodeprobe publishes fenced node-local NFS reachability observations.
 package nodeprobe
 
 import (
@@ -34,17 +33,14 @@ type TargetKey struct {
 }
 
 // TargetGuard must enforce cross-replica exclusion through the complete callback,
-// including CREATE and readback, and fail closed on lost ownership. A local mutex
-// or ordinary non-fenced leader election is NOT an implementation of this
-// contract. No production implementation is supplied or presumed here.
+// including CREATE and readback, and fail closed on lost ownership.
 type TargetGuard interface {
 	WithTarget(context.Context, TargetKey, func(context.Context) Result) Result
 }
 
-// Executor must perform the separately approved NFS operation on this local
-// node and honor cancellation with bounded resource cleanup before returning.
-// TCP connectivity/CSI liveness are not NFS success. No production adapter is
-// supplied because operation, identity, cancellation and cleanup are unspecified.
+// Executor performs the approved NFS operation on this local node and honors
+// cancellation with bounded resource cleanup before returning. TCP connectivity
+// or CSI liveness are not NFS success.
 type Executor interface {
 	Check(context.Context, Endpoint) (Outcome, error)
 }

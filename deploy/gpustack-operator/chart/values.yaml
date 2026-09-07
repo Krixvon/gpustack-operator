@@ -22,6 +22,20 @@ storageAPI:
   caBundlePEM: ""
   # -- Current operator leader-election Lease protected by admission.
   leaderLeaseName: worker.gpustack.ai
+  # -- Dedicated read-only NFS reachability probe. Separately default-off.
+  probe:
+    enabled: false
+    # -- Private emptyDir mount root; mounts are never propagated to the host.
+    mountRoot: /run/gpustack/storage-probe
+    resources:
+      limits:
+        cpu: 200m
+        memory: 128Mi
+      requests:
+        cpu: 10m
+        memory: 32Mi
+    tolerations:
+      - operator: Exists
   # -- Dedicated node-local receipt producer. It remains separately default-off
   # until the terminalization call order supplies a live kubelet NFS mount.
   unmounter:

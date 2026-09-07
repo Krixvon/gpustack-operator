@@ -8,6 +8,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apiserver/pkg/authentication/serviceaccount"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	storage "gpustack.ai/gpustack/api/storageintent/v1alpha1"
@@ -128,7 +129,7 @@ func (h *Handler) Handle(ctx context.Context, req admission.Request) admission.R
 		return deny
 	}
 	spec, err := decodeSpec(obj["spec"])
-	if err != nil || validateTimes(spec, created) != nil {
+	if err != nil || validateTimes(spec, created) != nil || !nodeBoundCaller(req, spec.Node) {
 		return deny
 	}
 	name, err := CanonicalName(spec.ProbeRef.UID, spec.ProbeRef.Generation, spec.Node.PublicID, spec.IntervalStartedAt)
@@ -145,6 +146,12 @@ func (h *Handler) Handle(ctx context.Context, req admission.Request) admission.R
 		return deny
 	}
 	return admission.Allowed("create-only evidence validated; not placement authority")
+}
+
+func nodeBoundCaller(req admission.Request, node storage.NFSObservedNode) bool {
+	names := req.UserInfo.Extra[serviceaccount.NodeNameKey]
+	uids := req.UserInfo.Extra[serviceaccount.NodeUIDKey]
+	return len(names) == 1 && len(uids) == 1 && names[0] == node.Name && uids[0] == node.UID
 }
 
 func (h *Handler) matches(req admission.Request) bool {

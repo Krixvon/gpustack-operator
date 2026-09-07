@@ -1,0 +1,102 @@
+{{- if and .Values.storageAPI.enabled .Values.storageAPI.probe.enabled }}
+{{- $namespace := default (include "gpustack-operator.namespace" .) .Values.storageAPI.releaseNamespace }}
+{{- $name := printf "%s-storage-probe" (include "gpustack-operator.worker.fullname" .) }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "gpustack-operator.commonLabels" . | nindent 4 }}
+    app.kubernetes.io/component: storage-probe
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: gpustack-operator
+      app.kubernetes.io/component: storage-probe
+      app.kubernetes.io/name: {{ $name }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: gpustack-operator
+        app.kubernetes.io/component: storage-probe
+        app.kubernetes.io/name: {{ $name }}
+    spec:
+      # One Pod on each protected-identity node; each Runner still requires
+      # exact membership in the current Probe before any NFS operation.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: storage.gpustack.ai/node-public-id
+                    operator: Exists
+      hostNetwork: false
+      hostPID: false
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: true
+      priorityClassName: system-node-critical
+      terminationGracePeriodSeconds: 12
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ if kindIs "string" . }}{{ . }}{{ else }}{{ .name }}{{ end }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.storageAPI.probe.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: probe
+          image: {{ include "gpustack-operator.image" (dict "root" . "overrides" .Values.worker.image) | quote }}
+          imagePullPolicy: {{ include "gpustack-operator.imagePullPolicy" (dict "root" . "overrides" .Values.worker.image) }}
+          args:
+            - gpustack-operator
+            - storage-node-probe
+            - -v=2
+            - --namespace={{ $namespace }}
+            - --pod-name=$(KUBERNETES_POD_NAME)
+            - --pod-uid=$(KUBERNETES_POD_UID)
+            - --node-name=$(KUBERNETES_NODE_NAME)
+            - --mount-root={{ .Values.storageAPI.probe.mountRoot }}
+          env:
+            - name: KUBERNETES_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: KUBERNETES_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: KUBERNETES_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          resources:
+            {{- toYaml .Values.storageAPI.probe.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: false
+            runAsUser: 0
+            capabilities:
+              drop: [ALL]
+              add: [SYS_ADMIN]
+            seccompProfile:
+              type: Unconfined
+            appArmorProfile:
+              type: Unconfined
+          volumeMounts:
+            - name: mount-root
+              mountPath: {{ .Values.storageAPI.probe.mountRoot }}
+      volumes:
+        - name: mount-root
+          emptyDir: {}
+{{- end }}
