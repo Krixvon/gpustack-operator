@@ -66,6 +66,9 @@ spec:
             # not also install them at runtime.
             - --disable-applications=device-manager
             {{- end }}
+            {{- if .Values.storageAPI.enabled }}
+            - --external-api-services
+            {{- end }}
             {{- with .Values.worker.extraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

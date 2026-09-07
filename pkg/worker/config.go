@@ -30,17 +30,18 @@ import (
 )
 
 type Config struct {
-	Manufacturers      []string
-	ManagerConfig      *manager.Config
-	APIServerConfig    *genericapiserver.RecommendedConfig
-	Serve              *genericoptions.SecureServingOptions
-	Authn              *genericoptions.DelegatingAuthenticationOptions
-	Authz              *genericoptions.DelegatingAuthorizationOptions
-	Audit              *genericoptions.AuditOptions
-	Admit              *genericoptions.AdmissionOptions
-	KubeNativeClient   kclientset.Interface
-	KubeNativeInformer kinformers.SharedInformerFactory
-	StoragePlacement   *StoragePlacementConfig
+	Manufacturers       []string
+	ManagerConfig       *manager.Config
+	APIServerConfig     *genericapiserver.RecommendedConfig
+	Serve               *genericoptions.SecureServingOptions
+	Authn               *genericoptions.DelegatingAuthenticationOptions
+	Authz               *genericoptions.DelegatingAuthorizationOptions
+	Audit               *genericoptions.AuditOptions
+	Admit               *genericoptions.AdmissionOptions
+	KubeNativeClient    kclientset.Interface
+	KubeNativeInformer  kinformers.SharedInformerFactory
+	StoragePlacement    *StoragePlacementConfig
+	ExternalAPIServices bool
 }
 
 func (c *Config) Apply(ctx context.Context) (*Worker, error) {
@@ -189,11 +190,12 @@ func (c *Config) Apply(ctx context.Context) (*Worker, error) {
 	klog.Infof("routing port: %d, CA bundle:\n %s", routingPort, string(routingCaBundle))
 
 	return &Worker{
-		RoutingPort:      routingPort,
-		RoutingCaBundle:  routingCaBundle,
-		Manufacturers:    c.Manufacturers,
-		Manager:          mgr,
-		APIServer:        apiSrv,
-		storagePlacement: storagePlacement,
+		RoutingPort:         routingPort,
+		RoutingCaBundle:     routingCaBundle,
+		Manufacturers:       c.Manufacturers,
+		Manager:             mgr,
+		APIServer:           apiSrv,
+		ExternalAPIServices: c.ExternalAPIServices,
+		storagePlacement:    storagePlacement,
 	}, nil
 }

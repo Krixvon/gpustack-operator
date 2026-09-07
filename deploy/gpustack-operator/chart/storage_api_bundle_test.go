@@ -1,7 +1,9 @@
 package chart_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -10,6 +12,8 @@ import (
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	rbacv1 "k8s.io/api/rbac/v1"
+	kyaml "k8s.io/apimachinery/pkg/util/yaml"
 )
 
 func TestStorageAPIValuesSchemaDeclaresDarkDefaults(t *testing.T) {
@@ -53,7 +57,10 @@ func render(t *testing.T, values map[string]any) (string, error) {
 	sort.Strings(keys)
 	var output strings.Builder
 	for _, key := range keys {
-		if strings.HasSuffix(key, "templates/storage-api/install-bundle.yaml") {
+		if strings.Contains(key, "templates/storage-api/") ||
+			strings.HasSuffix(key, "templates/worker/serviceaccount.yaml") ||
+			strings.HasSuffix(key, "templates/worker/deployment.yaml") ||
+			strings.HasSuffix(key, "templates/device-manager/serviceaccount.yaml") {
 			output.WriteString(files[key])
 		}
 	}
@@ -98,7 +105,7 @@ func TestStorageAPIBundleRendersExactExternalContract(t *testing.T) {
 		"name: nfsreachabilityobservations.storage.gpustack.ai",
 		"name: nfsplacementsnapshots.storage.gpustack.ai",
 		"count/nfsreachabilityobservations.storage.gpustack.ai: \"10000\"",
-		"name: v1.worker.gpustack.ai", "insecureSkipTLSVerify: false",
+		"name: v1.worker.gpustack.ai", "name: v1.gpustack.ai", "insecureSkipTLSVerify: false",
 		"name: nfs-observation.storage.gpustack.ai", "name: nfs-placement.storage.gpustack.ai",
 		"name: placement-leases.storage.gpustack.ai", "name: instance-pods.storage.gpustack.ai",
 		"failurePolicy: Fail", "matchPolicy: Exact", "caBundle: dGVzdC1jYQ==",
@@ -109,5 +116,77 @@ func TestStorageAPIBundleRendersExactExternalContract(t *testing.T) {
 	}
 	if strings.Contains(output, "kind: Job") || strings.Contains(output, "name: cluster-admin") {
 		t.Fatal("external bundle introduced an in-cluster installer or cluster-admin")
+	}
+	if !strings.Contains(output, "--external-api-services") {
+		t.Fatal("runtime worker did not cede APIService ownership to the external bundle")
+	}
+}
+
+type rbacDocument struct {
+	Kind     string `json:"kind"`
+	Metadata struct {
+		Name string `json:"name"`
+	} `json:"metadata"`
+	Rules []rbacv1.PolicyRule `json:"rules"`
+}
+
+func renderedRoles(t *testing.T, output string) map[string][]rbacv1.PolicyRule {
+	t.Helper()
+	roles := map[string][]rbacv1.PolicyRule{}
+	decoder := kyaml.NewYAMLOrJSONDecoder(bytes.NewBufferString(output), 4096)
+	for {
+		var doc rbacDocument
+		if err := decoder.Decode(&doc); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if doc.Kind == "Role" || doc.Kind == "ClusterRole" {
+			roles[doc.Metadata.Name] = append(roles[doc.Metadata.Name], doc.Rules...)
+		}
+	}
+	return roles
+}
+
+func canI(rules []rbacv1.PolicyRule, group, resource, verb string) bool {
+	contains := func(values []string, wanted string) bool {
+		for _, value := range values {
+			if value == wanted {
+				return true
+			}
+		}
+		return false
+	}
+	for _, rule := range rules {
+		if contains(rule.APIGroups, group) && contains(rule.Resources, resource) && contains(rule.Verbs, verb) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestStorageRuntimeRolesProvePositiveAndNegativeAuthorization(t *testing.T) {
+	output, err := render(t, enabledValues())
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles := renderedRoles(t, output)
+	for _, tc := range []struct {
+		role, group, resource, verb string
+		want                        bool
+	}{
+		{"test-gpustack-operator-worker-storage-topology", "", "nodes", "patch", true},
+		{"test-gpustack-operator-worker-storage-topology", "storage.gpustack.ai", "nfsreachabilityobservations", "create", false},
+		{"test-gpustack-operator-worker-storage-probe", "storage.gpustack.ai", "nfsreachabilityprobes", "watch", true},
+		{"test-gpustack-operator-worker-storage-probe", "storage.gpustack.ai", "nfsreachabilityobservations", "delete", false},
+		{"test-gpustack-operator-worker-storage-backend", "storage.gpustack.ai", "nfsplacementsnapshots", "update", true},
+		{"test-gpustack-operator-worker-storage-backend", "storage.gpustack.ai", "nfsreachabilityobservations", "create", false},
+		{"test-gpustack-operator-worker", "storage.gpustack.ai", "nfsplacementsnapshots", "get", true},
+		{"test-gpustack-operator-worker", "storage.gpustack.ai", "nfsplacementsnapshots", "create", false},
+		{"test-gpustack-operator-worker", "apiregistration.k8s.io", "apiservices", "create", false},
+	} {
+		if got := canI(roles[tc.role], tc.group, tc.resource, tc.verb); got != tc.want {
+			t.Errorf("role %s can-i %s %s.%s = %v, want %v", tc.role, tc.verb, tc.resource, tc.group, got, tc.want)
+		}
 	}
 }

@@ -1,0 +1,144 @@
+{{- if .Values.storageAPI.enabled }}
+{{- $namespace := default (include "gpustack-operator.namespace" .) .Values.storageAPI.releaseNamespace }}
+{{- $worker := include "gpustack-operator.worker.fullname" . }}
+{{- range $suffix := list "topology" "probe" "backend" }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $worker }}-storage-{{ $suffix }}
+  namespace: {{ $namespace }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $worker }}-storage-topology
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $worker }}-storage-topology
+subjects:
+  - kind: ServiceAccount
+    name: {{ $worker }}-storage-topology
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $worker }}-storage-topology
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $worker }}-storage-probe
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["get"]
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsreachabilityprobes"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $worker }}-storage-probe
+subjects:
+  - kind: ServiceAccount
+    name: {{ $worker }}-storage-probe
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $worker }}-storage-probe
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $worker }}-storage-probe
+  namespace: {{ $namespace }}
+rules:
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsreachabilityobservations"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $worker }}-storage-probe
+  namespace: {{ $namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $worker }}-storage-probe
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $worker }}-storage-probe
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $worker }}-storage-backend
+  namespace: {{ $namespace }}
+rules:
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsreachabilityobservations"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsplacementsnapshots"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $worker }}-storage-backend
+  namespace: {{ $namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $worker }}-storage-backend
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $worker }}-storage-backend
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $worker }}-storage-backend
+rules:
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsreachabilityprobes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["worker.gpustack.ai"]
+    resources: ["instances"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $worker }}-storage-backend
+subjects:
+  - kind: ServiceAccount
+    name: {{ $worker }}-storage-backend
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $worker }}-storage-backend
+{{- end }}

@@ -38,6 +38,24 @@ spec:
     namespace: {{ include "gpustack-operator.namespace" . }}
     port: 443
 ---
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1.gpustack.ai
+  labels:
+    {{- include "gpustack-operator.commonLabels" . | nindent 4 }}
+spec:
+  group: gpustack.ai
+  version: v1
+  groupPriorityMinimum: 100
+  versionPriority: 100
+  insecureSkipTLSVerify: false
+  caBundle: {{ $ca | b64enc }}
+  service:
+    name: {{ include "gpustack-operator.worker.fullname" . }}
+    namespace: {{ include "gpustack-operator.namespace" . }}
+    port: 443
+---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 metadata:

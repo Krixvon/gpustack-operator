@@ -46,12 +46,13 @@ func init() {
 }
 
 type Worker struct {
-	RoutingPort      int32
-	RoutingCaBundle  []byte
-	Manufacturers    []string
-	Manager          *manager.Manager
-	APIServer        *genericapiserver.GenericAPIServer
-	storagePlacement *storagePlacementRuntime
+	RoutingPort         int32
+	RoutingCaBundle     []byte
+	Manufacturers       []string
+	Manager             *manager.Manager
+	APIServer           *genericapiserver.GenericAPIServer
+	ExternalAPIServices bool
+	storagePlacement    *storagePlacementRuntime
 }
 
 func (w *Worker) Prepare(ctx context.Context) error {
@@ -90,7 +91,7 @@ func (w *Worker) Prepare(ctx context.Context) error {
 			Name:      kuberess.SystemRoutingServiceName,
 			Port:      ptr.To(w.RoutingPort),
 		}
-		err = apis.InstallServices(ctx, lpCli, svcRef, w.RoutingCaBundle)
+		err = apis.InstallServices(ctx, lpCli, svcRef, w.RoutingCaBundle, w.ExternalAPIServices)
 		if err != nil {
 			return fmt.Errorf("install extension API services: %w", err)
 		}

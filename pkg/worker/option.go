@@ -47,6 +47,7 @@ type Options struct {
 	DisableAuths        bool
 	DisableApplications []string
 	CorsAllowedOrigins  []string
+	ExternalAPIServices bool
 
 	// Authentication.
 	AuthnTokenWebhookCacheTTL time.Duration
@@ -125,6 +126,8 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 			"ensure each expression matches the entire hostname by anchoring to the start with '^' or including the '//' prefix, "+
 			"and by anchoring to the end with '$' or including the ':' port separator suffix. "+
 			"examples of valid expressions are '//example.com(:|$)' and '^https://example.com(:|$)'.")
+	fs.BoolVar(&o.ExternalAPIServices, "external-api-services", o.ExternalAPIServices,
+		"leave APIService ownership to the external install bundle.")
 
 	// Authentication.
 	fs.DurationVar(&o.AuthnTokenWebhookCacheTTL, "authentication-token-webhook-cache-ttl",
@@ -348,15 +351,16 @@ func (o *Options) Complete(ctx context.Context) (*Config, error) {
 	}
 
 	return &Config{
-		Manufacturers:      o.Manufacturers,
-		ManagerConfig:      mgrConfig,
-		APIServerConfig:    apiSrvCfg,
-		Serve:              serve,
-		Authn:              authn,
-		Authz:              authz,
-		Audit:              audit,
-		Admit:              admit,
-		KubeNativeClient:   lpCli,
-		KubeNativeInformer: lpInf,
+		Manufacturers:       o.Manufacturers,
+		ManagerConfig:       mgrConfig,
+		APIServerConfig:     apiSrvCfg,
+		Serve:               serve,
+		Authn:               authn,
+		Authz:               authz,
+		Audit:               audit,
+		Admit:               admit,
+		KubeNativeClient:    lpCli,
+		KubeNativeInformer:  lpInf,
+		ExternalAPIServices: o.ExternalAPIServices,
 	}, nil
 }

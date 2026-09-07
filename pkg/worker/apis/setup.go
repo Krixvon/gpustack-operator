@@ -27,9 +27,20 @@ func InstallCRDs(ctx context.Context, cli kubernetes.Interface) error {
 	return api.InstallCRDs(ctx, cli, apiCrdGetters)
 }
 
+func serviceGetters(externalAPIServices bool) []api.ServiceGetter {
+	if externalAPIServices {
+		return nil
+	}
+	return apiSvcGetters
+}
+
 // InstallServices installs the api services.
-func InstallServices(ctx context.Context, cli kubernetes.Interface, svc apireg.ServiceReference, ca []byte) error {
-	return api.InstallServices(ctx, cli, svc, ca, apiSvcGetters)
+func InstallServices(ctx context.Context, cli kubernetes.Interface, svc apireg.ServiceReference, ca []byte, externalAPIServices bool) error {
+	getters := serviceGetters(externalAPIServices)
+	if len(getters) == 0 {
+		return nil
+	}
+	return api.InstallServices(ctx, cli, svc, ca, getters)
 }
 
 // WaitForServicesReady waits for the api services to be ready.
