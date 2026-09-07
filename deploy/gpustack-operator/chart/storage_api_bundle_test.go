@@ -165,12 +165,87 @@ func canI(rules []rbacv1.PolicyRule, group, resource, verb string) bool {
 	return false
 }
 
+type authorizationDocument struct {
+	Kind     string `json:"kind"`
+	Metadata struct {
+		Name      string `json:"name"`
+		Namespace string `json:"namespace"`
+	} `json:"metadata"`
+	Subjects []rbacv1.Subject    `json:"subjects"`
+	RoleRef  rbacv1.RoleRef      `json:"roleRef"`
+	Rules    []rbacv1.PolicyRule `json:"rules"`
+}
+
+func boundRulesForServiceAccount(t *testing.T, output, serviceAccount string) []rbacv1.PolicyRule {
+	t.Helper()
+	var documents []authorizationDocument
+	decoder := kyaml.NewYAMLOrJSONDecoder(bytes.NewBufferString(output), 4096)
+	for {
+		var document authorizationDocument
+		if err := decoder.Decode(&document); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		documents = append(documents, document)
+	}
+
+	namespace := ""
+	serviceAccountCount := 0
+	for _, document := range documents {
+		if document.Kind == "ServiceAccount" && document.Metadata.Name == serviceAccount {
+			namespace = document.Metadata.Namespace
+			serviceAccountCount++
+		}
+	}
+	if serviceAccountCount != 1 {
+		t.Fatalf("service account %s rendered %d times", serviceAccount, serviceAccountCount)
+	}
+
+	var rules []rbacv1.PolicyRule
+	bindingCount := 0
+	for _, binding := range documents {
+		if (binding.Kind != "RoleBinding" && binding.Kind != "ClusterRoleBinding") || binding.RoleRef.Name != serviceAccount {
+			continue
+		}
+		bindingCount++
+		if len(binding.Subjects) != 1 || binding.Subjects[0].Kind != "ServiceAccount" ||
+			binding.Subjects[0].Name != serviceAccount || binding.Subjects[0].Namespace != namespace {
+			t.Fatalf("binding %s does not bind only %s in namespace %s: %#v", binding.Metadata.Name, serviceAccount, namespace, binding.Subjects)
+		}
+		roleNamespace := ""
+		if binding.Kind == "RoleBinding" {
+			if binding.RoleRef.Kind != "Role" || binding.Metadata.Namespace != namespace {
+				t.Fatalf("RoleBinding %s crosses namespace or references %s", binding.Metadata.Name, binding.RoleRef.Kind)
+			}
+			roleNamespace = namespace
+		} else if binding.RoleRef.Kind != "ClusterRole" || binding.Metadata.Namespace != "" {
+			t.Fatalf("ClusterRoleBinding %s has an invalid scope or role kind", binding.Metadata.Name)
+		}
+
+		found := false
+		for _, role := range documents {
+			if role.Kind == binding.RoleRef.Kind && role.Metadata.Name == binding.RoleRef.Name && role.Metadata.Namespace == roleNamespace {
+				rules = append(rules, role.Rules...)
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("binding %s references a missing %s %s", binding.Metadata.Name, binding.RoleRef.Kind, binding.RoleRef.Name)
+		}
+	}
+	if bindingCount == 0 {
+		t.Fatalf("service account %s has no binding", serviceAccount)
+	}
+	return rules
+}
+
 func TestStorageRuntimeRolesProvePositiveAndNegativeAuthorization(t *testing.T) {
 	output, err := render(t, enabledValues())
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles := renderedRoles(t, output)
 	for _, tc := range []struct {
 		role, group, resource, verb string
 		want                        bool
@@ -178,6 +253,7 @@ func TestStorageRuntimeRolesProvePositiveAndNegativeAuthorization(t *testing.T) 
 		{"test-gpustack-operator-worker-storage-topology", "", "nodes", "patch", true},
 		{"test-gpustack-operator-worker-storage-topology", "storage.gpustack.ai", "nfsreachabilityobservations", "create", false},
 		{"test-gpustack-operator-worker-storage-probe", "storage.gpustack.ai", "nfsreachabilityprobes", "watch", true},
+		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "create", true},
 		{"test-gpustack-operator-worker-storage-probe", "storage.gpustack.ai", "nfsreachabilityobservations", "delete", false},
 		{"test-gpustack-operator-worker-storage-backend", "storage.gpustack.ai", "nfsplacementsnapshots", "update", true},
 		{"test-gpustack-operator-worker-storage-backend", "storage.gpustack.ai", "nfsreachabilityobservations", "create", false},
@@ -185,7 +261,7 @@ func TestStorageRuntimeRolesProvePositiveAndNegativeAuthorization(t *testing.T) 
 		{"test-gpustack-operator-worker", "storage.gpustack.ai", "nfsplacementsnapshots", "create", false},
 		{"test-gpustack-operator-worker", "apiregistration.k8s.io", "apiservices", "create", false},
 	} {
-		if got := canI(roles[tc.role], tc.group, tc.resource, tc.verb); got != tc.want {
+		if got := canI(boundRulesForServiceAccount(t, output, tc.role), tc.group, tc.resource, tc.verb); got != tc.want {
 			t.Errorf("role %s can-i %s %s.%s = %v, want %v", tc.role, tc.verb, tc.resource, tc.group, got, tc.want)
 		}
 	}
