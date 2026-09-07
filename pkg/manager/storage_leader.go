@@ -10,8 +10,6 @@ import (
 	coordinationclient "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
-
-	"gpustack.ai/gpustack/pkg/systemname"
 )
 
 // PodUIDLeaderIdentity comes from trusted Downward API Pod metadata and the
@@ -20,7 +18,8 @@ type PodUIDLeaderIdentity struct{ Namespace, PodName, PodUID, ServiceAccountName
 
 func (c *Config) podUIDLeaderLock(ctx context.Context) (resourcelock.Interface, error) {
 	i := c.PodUIDLeaderIdentity
-	if i == nil || !c.KubeLeaderElection || c.LoopbackKubeClient == nil || c.LoopbackKubeHTTPClient == nil || i.Namespace != systemname.NamespaceName ||
+	if i == nil || !c.KubeLeaderElection || c.LoopbackKubeClient == nil || c.LoopbackKubeHTTPClient == nil ||
+		len(validation.IsDNS1123Label(c.KubeLeaderNamespace)) != 0 ||
 		len(validation.IsDNS1123Subdomain(i.PodName)) != 0 || i.PodUID == "" || len(validation.IsDNS1123Subdomain(i.ServiceAccountName)) != 0 ||
 		len(validation.IsDNS1123Subdomain(c.KubeLeaderElectionID)) != 0 || c.KubeLeaderRenewTimeout <= 0 {
 		return nil, errors.New("pod-bound leader identity unavailable")
@@ -40,7 +39,7 @@ func (c *Config) podUIDLeaderLock(ctx context.Context) (resourcelock.Interface, 
 		return nil, errors.New("pod-bound leader client unavailable")
 	}
 	return &resourcelock.LeaseLock{
-		LeaseMeta: meta.ObjectMeta{Namespace: i.Namespace, Name: c.KubeLeaderElectionID}, Client: coordination,
+		LeaseMeta: meta.ObjectMeta{Namespace: c.KubeLeaderNamespace, Name: c.KubeLeaderElectionID}, Client: coordination,
 		LockConfig: resourcelock.ResourceLockConfig{Identity: i.PodUID},
 	}, nil
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/pflag"
 	"go.uber.org/automaxprocs/maxprocs"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/rest"
 	klog "k8s.io/klog/v2"
 
@@ -16,6 +17,7 @@ import (
 	"gpustack.ai/gpustack/pkg/kubeconfig"
 	"gpustack.ai/gpustack/pkg/kubediscovery"
 	"gpustack.ai/gpustack/pkg/system"
+	"gpustack.ai/gpustack/pkg/systemname"
 	"gpustack.ai/gpustack/pkg/utils/gox"
 	"gpustack.ai/gpustack/pkg/utils/version"
 	"gpustack.ai/gpustack/pkg/webserver"
@@ -35,6 +37,7 @@ type Options struct {
 	KubeConnBurst          int
 	KubeContentType        string
 	KubeLeaderElection     bool
+	KubeLeaderNamespace    string
 	KubeLeaderElectionID   string
 	KubeLeaderLease        time.Duration
 	KubeLeaderRenewTimeout time.Duration
@@ -52,6 +55,7 @@ func NewOptions() *Options {
 		KubeConnBurst:          400,
 		KubeContentType:        "",
 		KubeLeaderElection:     true,
+		KubeLeaderNamespace:    systemname.NamespaceName,
 		KubeLeaderElectionID:   "leader.gpustack.ai",
 		KubeLeaderLease:        15 * time.Second,
 		KubeLeaderRenewTimeout: 10 * time.Second,
@@ -99,6 +103,8 @@ func (o *Options) AddFlags(fs *pflag.FlagSet, opts ...FlagOption) {
 		fs.BoolVar(&o.KubeLeaderElection, "kube-leader-election", o.KubeLeaderElection,
 			"the config to determines whether or not to use leader election, "+
 				"leader election is primarily used in multi-instance deployments.")
+		fs.StringVar(&o.KubeLeaderNamespace, "kube-leader-election-namespace", o.KubeLeaderNamespace,
+			"the namespace containing the leader-election Lease")
 		fs.StringVar(&o.KubeLeaderElectionID, "kube-leader-election-id", o.KubeLeaderElectionID,
 			"the unique ID of the leader election")
 		fs.DurationVar(&o.KubeLeaderLease, "kube-leader-lease", o.KubeLeaderLease,
@@ -146,6 +152,9 @@ func (o *Options) Validate(_ context.Context) error {
 		case o.KubeLeaderLease <= o.KubeLeaderRenewTimeout:
 			return errors.New("--kube-leader-lease: less than --kube-leader-renew-timeout")
 		}
+	}
+	if o.KubeLeaderElection && len(validation.IsDNS1123Label(o.KubeLeaderNamespace)) != 0 {
+		return errors.New("--kube-leader-election-namespace: invalid namespace")
 	}
 
 	return nil
@@ -226,6 +235,7 @@ func (o *Options) Complete(ctx context.Context) (*Config, error) {
 		LoopbackKubeHTTPClient:    lpHttpCli,
 		LoopbackKubeClient:        lpCli,
 		KubeLeaderElection:        o.KubeLeaderElection,
+		KubeLeaderNamespace:       o.KubeLeaderNamespace,
 		KubeLeaderElectionID:      o.KubeLeaderElectionID,
 		KubeLeaderLease:           o.KubeLeaderLease,
 		KubeLeaderRenewTimeout:    o.KubeLeaderRenewTimeout,

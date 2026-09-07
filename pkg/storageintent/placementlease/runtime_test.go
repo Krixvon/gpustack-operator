@@ -76,7 +76,10 @@ func newRig(t *testing.T) *rig {
 		return false, nil, nil
 	})
 	var err error
-	r.observer, err = NewLeaderObserver(LeaderConfig{"release", "leader.gpustack.ai", "operator", 12 * time.Second}, r.clients)
+	r.observer, err = NewLeaderObserver(LeaderConfig{
+		Namespace: "release", Name: "leader.gpustack.ai", OperatorNamespace: "release",
+		OperatorServiceAccount: "operator", Duration: 12 * time.Second,
+	}, r.clients)
 	if err != nil {
 		t.Fatal(err)
 	}

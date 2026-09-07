@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	core "k8s.io/api/core/v1"
@@ -18,6 +19,7 @@ import (
 
 	storage "gpustack.ai/gpustack/api/storageintent/v1alpha1"
 	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes"
+	"gpustack.ai/gpustack/pkg/storageintent/placementadmission"
 	"gpustack.ai/gpustack/pkg/storageintent/placementlease"
 	"gpustack.ai/gpustack/pkg/storageintent/placementname"
 )
@@ -52,25 +54,44 @@ type HostUnmount interface {
 	Forget(string) error
 }
 
+// PublisherFence is implemented in production only by the monotonic direct
+// observer. A current-looking Lease DTO or client wall clock is insufficient.
+type PublisherFence interface {
+	placementadmission.PublisherFenceReader
+	Observe(context.Context, string) error
+}
+
 // Producer watches one release namespace and reconciles only intents bound to
 // its directly read local Node. Missing or unverifiable state remains pending.
 type Producer struct {
 	config Config
 	client kubernetes.Interface
 	host   HostUnmount
+	fence  PublisherFence
 }
 
-func New(config Config, client kubernetes.Interface, host HostUnmount) (*Producer, error) {
+func New(config Config, client kubernetes.Interface, host HostUnmount, fence PublisherFence) (*Producer, error) {
 	if len(validation.IsDNS1123Label(config.Namespace)) != 0 || len(validation.IsDNS1123Subdomain(config.NodeName)) != 0 ||
-		config.Timeout <= 0 || config.Timeout > 10*time.Second || client == nil || host == nil {
+		config.Timeout <= 0 || config.Timeout > 10*time.Second || client == nil || host == nil || fence == nil {
 		return nil, errUnavailable
 	}
-	return &Producer{config: config, client: client, host: host}, nil
+	return &Producer{config: config, client: client, host: host, fence: fence}, nil
 }
 
 // Run performs an initial exact inventory and then watches from that list's
 // resourceVersion. Watch loss restarts inventory; it never implies success.
 func (p *Producer) Run(ctx context.Context) error {
+	child, cancel := context.WithCancel(ctx)
+	results := make(chan error, 2)
+	go func() { results <- p.runIntents(child) }()
+	go func() { results <- p.observeFences(child) }()
+	err := <-results
+	cancel()
+	<-results
+	return err
+}
+
+func (p *Producer) runIntents(ctx context.Context) error {
 	for ctx.Err() == nil {
 		items, version, err := p.inventory(ctx)
 		if err != nil {
@@ -94,6 +115,66 @@ func (p *Producer) Run(ctx context.Context) error {
 		p.consume(ctx, stream)
 	}
 	return ctx.Err()
+}
+
+func (p *Producer) observeFences(ctx context.Context) error {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		ids, err := p.snapshotIdentities(ctx)
+		if err == nil {
+			for _, id := range ids {
+				_ = p.fence.Observe(ctx, id)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (p *Producer) snapshotIdentities(ctx context.Context) ([]string, error) {
+	ids := make(map[string]bool)
+	version, token := "", ""
+	seen := make(map[string]bool)
+	for page := 0; page < 100; page++ {
+		list, err := p.client.StorageIntentV1alpha1().NFSPlacementSnapshots(p.config.Namespace).List(ctx, meta.ListOptions{Limit: 200, Continue: token})
+		if err != nil || list == nil || list.ResourceVersion == "" || len(list.Items) > 200 {
+			return nil, errUnavailable
+		}
+		if page == 0 {
+			version = list.ResourceVersion
+		} else if list.ResourceVersion != version {
+			return nil, errUnavailable
+		}
+		for i := range list.Items {
+			snapshot := &list.Items[i]
+			name, err := placementname.CanonicalName(snapshot.Spec.InstancePublicID)
+			if err != nil || snapshot.Name != name || snapshot.Namespace != p.config.Namespace || snapshot.UID == "" ||
+				snapshot.ResourceVersion == "" || snapshot.DeletionTimestamp != nil {
+				return nil, errUnavailable
+			}
+			ids[snapshot.Spec.InstancePublicID] = true
+			if len(ids) > 1000 {
+				return nil, errUnavailable
+			}
+		}
+		if list.Continue == "" {
+			result := make([]string, 0, len(ids))
+			for id := range ids {
+				result = append(result, id)
+			}
+			sort.Strings(result)
+			return result, nil
+		}
+		if len(list.Items) == 0 || seen[list.Continue] {
+			return nil, errUnavailable
+		}
+		seen[list.Continue], token = true, list.Continue
+	}
+	return nil, errUnavailable
 }
 
 func int64Ptr(value int64) *int64 { return &value }
@@ -301,11 +382,21 @@ func (p *Producer) exactLease(ctx context.Context, binding storage.NFSTerminalBi
 	if err != nil {
 		return errUnavailable
 	}
-	lease, err := p.client.CoordinationV1().Leases(p.config.Namespace).Get(ctx, name, meta.GetOptions{})
+	fresh, err := p.fence.ReadPublisherFence(ctx, binding.InstancePublicID)
+	lease := fresh.Lease
 	if err != nil || lease == nil || lease.DeletionTimestamp != nil || string(lease.UID) != binding.LeaseUID ||
+		lease.Name != name || lease.Namespace != p.config.Namespace ||
 		lease.ResourceVersion != binding.LeaseResourceVersion || lease.Spec.HolderIdentity == nil ||
 		*lease.Spec.HolderIdentity != binding.HolderIdentity ||
-		lease.Annotations[placementlease.EpochKey] != strconv.FormatInt(binding.FenceEpoch, 10) {
+		lease.Annotations[placementlease.EpochKey] != strconv.FormatInt(binding.FenceEpoch, 10) ||
+		fresh.Request.LeaseUID != binding.LeaseUID || fresh.Request.BackendHolderIdentity != binding.HolderIdentity ||
+		fresh.Request.FenceEpoch != binding.FenceEpoch || fresh.Request.TargetGeneration != binding.PublicationGeneration ||
+		fresh.Request.RequestID == "" || fresh.Request.OperatorPodUID != "" ||
+		fresh.Acknowledgement.LeaseUID != binding.LeaseUID || fresh.Acknowledgement.BackendHolderIdentity != binding.HolderIdentity ||
+		fresh.Acknowledgement.FenceEpoch != binding.FenceEpoch || fresh.Acknowledgement.TargetGeneration != binding.PublicationGeneration ||
+		fresh.Acknowledgement.RequestID != fresh.Request.RequestID || fresh.Acknowledgement.OperatorPodUID == "" ||
+		fresh.CurrentLeaderPodUID != fresh.Acknowledgement.OperatorPodUID || fresh.LeaderPod == nil ||
+		string(fresh.LeaderPod.UID) != fresh.CurrentLeaderPodUID || strings.TrimSpace(fresh.Now) == "" {
 		return errUnavailable
 	}
 	return nil

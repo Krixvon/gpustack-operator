@@ -282,6 +282,7 @@ func New(t *testing.T) *Fixture {
 		err = placementlease.NewLeaderObserver(placementlease.LeaderConfig{
 		Namespace:              "release",
 		Name:                   leader.Name,
+		OperatorNamespace:      "release",
 		OperatorServiceAccount: "operator",
 		Duration:               15 * time.Second,
 	},

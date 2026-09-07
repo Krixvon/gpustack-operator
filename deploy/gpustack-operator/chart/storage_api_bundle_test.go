@@ -80,6 +80,9 @@ func enabledValues() map[string]any {
 	return map[string]any{"storageAPI": map[string]any{
 		"enabled": true, "admissionRuntimeReady": true,
 		"releaseNamespace": "gpustack-system", "caBundlePEM": "test-ca",
+		"backendReader": map[string]any{
+			"url": "https://backend.example", "credentialSecretName": "storage-reader", "credentialSecretKey": "api-key",
+		},
 	}}
 }
 
@@ -95,6 +98,14 @@ func TestStorageAPIBundleIsDarkWithoutCompletePrerequisites(t *testing.T) {
 	for name, values := range map[string]map[string]any{
 		"runtime not attested": {"storageAPI": map[string]any{"enabled": true, "caBundlePEM": "test-ca"}},
 		"CA absent":            {"storageAPI": map[string]any{"enabled": true, "admissionRuntimeReady": true}},
+		"Backend URL absent": {"storageAPI": map[string]any{
+			"enabled": true, "admissionRuntimeReady": true, "caBundlePEM": "test-ca",
+			"backendReader": map[string]any{"credentialSecretName": "reader", "credentialSecretKey": "api-key"},
+		}},
+		"Backend credential absent": {"storageAPI": map[string]any{
+			"enabled": true, "admissionRuntimeReady": true, "caBundlePEM": "test-ca",
+			"backendReader": map[string]any{"url": "https://backend.example"},
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := render(t, values); err == nil {
@@ -133,6 +144,22 @@ func TestStorageAPIBundleRendersExactExternalContract(t *testing.T) {
 	}
 	if !strings.Contains(output, "--external-api-services") {
 		t.Fatal("runtime worker did not cede APIService ownership to the external bundle")
+	}
+	for _, exact := range []string{
+		"--storage-placement", "--storage-placement-release-namespace=gpustack-system",
+		"--storage-placement-backend-url=https://backend.example",
+		"--storage-placement-backend-credential-file=/var/run/gpustack/storage-placement/backend-api-key",
+		"--storage-placement-backend-service-account=test-gpustack-operator-worker-storage-backend",
+		"--storage-placement-receipt-service-account=test-gpustack-operator-worker-storage-unmounter",
+		"--storage-placement-operator-service-account=test-gpustack-operator-worker",
+		"--storage-placement-pod-namespace=$(KUBERNETES_POD_NAMESPACE)",
+		"--storage-placement-pod-name=$(KUBERNETES_POD_NAME)", "--storage-placement-pod-uid=$(KUBERNETES_POD_UID)",
+		"--kube-leader-election-namespace=gpustack-system", "--kube-leader-election-id=worker.gpustack.ai",
+		"--kube-leader-lease=15s", "fieldPath: metadata.uid", "secretName: storage-reader", "key: api-key",
+	} {
+		if !strings.Contains(output, exact) {
+			t.Errorf("runtime worker render missing %q", exact)
+		}
 	}
 	if strings.Contains(output, "kind: DaemonSet") {
 		t.Fatal("storage API enablement implicitly enabled the node-local unmounter")
@@ -266,6 +293,8 @@ func TestStorageRuntimeRolesProvePositiveAndNegativeAuthorization(t *testing.T) 
 		{"test-gpustack-operator-worker-storage-backend", "storage.gpustack.ai", "nfsunmountreceipts", "delete", true},
 		{"test-gpustack-operator-worker-storage-backend", "storage.gpustack.ai", "nfsunmountreceipts", "create", false},
 		{"test-gpustack-operator-worker-storage-unmounter", "storage.gpustack.ai", "nfsdetachintents", "watch", true},
+		{"test-gpustack-operator-worker-storage-unmounter", "storage.gpustack.ai", "nfsplacementsnapshots", "list", true},
+		{"test-gpustack-operator-worker-storage-unmounter", "storage.gpustack.ai", "nfsplacementsnapshots", "watch", false},
 		{"test-gpustack-operator-worker-storage-unmounter", "storage.gpustack.ai", "nfsdetachintents", "create", false},
 		{"test-gpustack-operator-worker-storage-unmounter", "storage.gpustack.ai", "nfsunmountreceipts", "create", true},
 		{"test-gpustack-operator-worker-storage-unmounter", "storage.gpustack.ai", "nfsunmountreceipts", "update", false},
@@ -327,6 +356,8 @@ func TestStorageUnmountDaemonSetIsExplicitAndNodeLocal(t *testing.T) {
 		"kind: DaemonSet", "name: test-gpustack-operator-worker-storage-unmounter", "hostPID: true",
 		"serviceAccountName: test-gpustack-operator-worker-storage-unmounter", "privileged: true",
 		"- storage-unmounter", "- --node-name=$(KUBERNETES_NODE_NAME)", "- --operation-timeout=10s",
+		"- --leader-lease-name=worker.gpustack.ai", "- --leader-lease-duration=15s",
+		"- --operator-namespace=operator-system", "- --operator-service-account=test-gpustack-operator-worker",
 		"path: /var/lib/gpustack/storage-unmounter", "type: DirectoryOrCreate",
 	} {
 		if !strings.Contains(output, exact) {

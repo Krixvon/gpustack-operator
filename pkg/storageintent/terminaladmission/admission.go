@@ -224,7 +224,7 @@ func (h *Handler) matchesCurrentBinding(ctx context.Context, kind string, bindin
 		return false
 	}
 	instance, ok := h.currentInstance(ctx, namespace, binding.InstanceUID)
-	if !ok || instance.Spec.Stop == nil || !*instance.Spec.Stop ||
+	if !ok || instance.Spec.Stop == nil ||
 		instance.Spec.Volume.Persistent == nil || instance.Spec.Volume.Persistent.Name == "" {
 		return false
 	}
@@ -243,12 +243,16 @@ func (h *Handler) matchesCurrentBinding(ctx context.Context, kind string, bindin
 	}
 	switch kind {
 	case intentKind:
-		if (instance.Status.Phase != "Ready" && instance.Status.Phase != "Stopping" && instance.Status.Phase != "Deleting") ||
+		phaseAllowed := instance.Status.Phase == "Ready"
+		if *instance.Spec.Stop {
+			phaseAllowed = phaseAllowed || instance.Status.Phase == "Stopping" || instance.Status.Phase == "Deleting"
+		}
+		if !phaseAllowed ||
 			instance.Status.NodeName != boundNodeName || !reflect.DeepEqual(owners, binding.OwnerPodUIDs) {
 			return false
 		}
 	case receiptKind:
-		if instance.Status.Phase != "Stopped" || len(owners) != 0 {
+		if !*instance.Spec.Stop || instance.Status.Phase != "Stopped" || len(owners) != 0 {
 			return false
 		}
 	default:

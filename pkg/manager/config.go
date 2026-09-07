@@ -21,7 +21,6 @@ import (
 	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes"
 	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes/scheme"
 	"gpustack.ai/gpustack/pkg/system"
-	"gpustack.ai/gpustack/pkg/systemname"
 	"gpustack.ai/gpustack/pkg/webserver"
 )
 
@@ -33,6 +32,7 @@ type Config struct {
 	LoopbackKubeHTTPClient    *http.Client
 	LoopbackKubeClient        kubernetes.Interface
 	KubeLeaderElection        bool
+	KubeLeaderNamespace       string
 	KubeLeaderElectionID      string
 	KubeLeaderLease           time.Duration
 	KubeLeaderRenewTimeout    time.Duration
@@ -98,7 +98,7 @@ func (c *Config) Apply(ctx context.Context) (*Manager, error) {
 
 		// Controller manager leader election.
 		LeaderElectionReleaseOnCancel: true,
-		LeaderElectionNamespace:       systemname.NamespaceName,
+		LeaderElectionNamespace:       c.KubeLeaderNamespace,
 		LeaderElectionID:              c.KubeLeaderElectionID,
 		LeaderElection:                c.KubeLeaderElection,
 		LeaseDuration:                 ptr.To(c.KubeLeaderLease),

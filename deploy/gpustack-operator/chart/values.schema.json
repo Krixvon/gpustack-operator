@@ -27,6 +27,34 @@
           "minLength": 1,
           "type": "string"
         },
+        "leaderLeaseDuration": {
+          "default": "15s",
+          "minLength": 2,
+          "type": "string"
+        },
+        "backendReader": {
+          "properties": {
+            "url": {
+              "default": "",
+              "type": "string"
+            },
+            "credentialSecretName": {
+              "default": "",
+              "type": "string"
+            },
+            "credentialSecretKey": {
+              "default": "api-key",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "credentialSecretName",
+            "credentialSecretKey"
+          ],
+          "type": "object"
+        },
         "probe": {
           "properties": {
             "enabled": {
@@ -107,6 +135,8 @@
         "releaseNamespace",
         "caBundlePEM",
         "leaderLeaseName",
+        "leaderLeaseDuration",
+        "backendReader",
         "probe",
         "unmounter"
       ],

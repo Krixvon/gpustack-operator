@@ -19,8 +19,9 @@ import (
 // LeaderConfig is runtime-owned and must use the manager's existing election
 // name, namespace and configured duration, with the opt-in Pod UID lock enabled.
 type LeaderConfig struct {
-	Namespace, Name, OperatorServiceAccount string
-	Duration                                time.Duration
+	Namespace, Name                           string
+	OperatorNamespace, OperatorServiceAccount string
+	Duration                                  time.Duration
 }
 
 // LeaderObserver owns its clocks and observations. No external receipt, claimed
@@ -37,7 +38,7 @@ type LeaderObserver struct {
 
 func NewLeaderObserver(c LeaderConfig, clients kubernetes.Interface) (*LeaderObserver, error) {
 	if clients == nil || len(validation.IsDNS1123Label(c.Namespace)) != 0 || len(validation.IsDNS1123Subdomain(c.Name)) != 0 ||
-		len(validation.IsDNS1123Subdomain(c.OperatorServiceAccount)) != 0 || c.Duration < 3*time.Second ||
+		len(validation.IsDNS1123Label(c.OperatorNamespace)) != 0 || len(validation.IsDNS1123Subdomain(c.OperatorServiceAccount)) != 0 || c.Duration < 3*time.Second ||
 		c.Duration > math.MaxInt32*time.Second || c.Duration%time.Second != 0 {
 		return nil, errUnavailable
 	}
@@ -140,7 +141,7 @@ func (o *LeaderObserver) Current(ctx context.Context) (*coordination.Lease, *cor
 	}
 	l := o.lease.DeepCopy()
 	o.mu.Unlock()
-	pods, err := o.clients.CoreV1().Pods(o.config.Namespace).List(ctx, meta.ListOptions{Limit: 100})
+	pods, err := o.clients.CoreV1().Pods(o.config.OperatorNamespace).List(ctx, meta.ListOptions{Limit: 100})
 	if err != nil || pods == nil || pods.Continue != "" {
 		return nil, nil, errUnavailable
 	}
@@ -174,8 +175,8 @@ func (o *LeaderObserver) Current(ctx context.Context) (*coordination.Lease, *cor
 }
 
 func (o *LeaderObserver) readPod(ctx context.Context, name, uid string) (*core.Pod, error) {
-	p, err := o.clients.CoreV1().Pods(o.config.Namespace).Get(ctx, name, meta.GetOptions{})
-	if err != nil || p == nil || p.Namespace != o.config.Namespace || p.Name != name || string(p.UID) != uid ||
+	p, err := o.clients.CoreV1().Pods(o.config.OperatorNamespace).Get(ctx, name, meta.GetOptions{})
+	if err != nil || p == nil || p.Namespace != o.config.OperatorNamespace || p.Name != name || string(p.UID) != uid ||
 		p.DeletionTimestamp != nil || p.Spec.ServiceAccountName != o.config.OperatorServiceAccount {
 		return nil, errUnavailable
 	}
@@ -183,7 +184,7 @@ func (o *LeaderObserver) readPod(ctx context.Context, name, uid string) (*core.P
 }
 
 func (o *LeaderObserver) boundPod(ctx context.Context, user auth.UserInfo) (*core.Pod, error) {
-	if user.Username != "system:serviceaccount:"+o.config.Namespace+":"+o.config.OperatorServiceAccount {
+	if user.Username != "system:serviceaccount:"+o.config.OperatorNamespace+":"+o.config.OperatorServiceAccount {
 		return nil, errUnavailable
 	}
 	names, uids := user.Extra[serviceaccount.PodNameKey], user.Extra[serviceaccount.PodUIDKey]

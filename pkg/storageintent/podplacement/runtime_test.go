@@ -171,6 +171,20 @@ func TestRealDrainHandoffCreateAdmissionAndImmutability(t *testing.T) {
 	}
 }
 
+func TestPendingBackendDrainRejectsNewPodCreate(t *testing.T) {
+	f, r := rig(t)
+	f.Begin(t)
+	f.Acknowledge(t, r)
+	called := false
+	err := r.Create(context.Background(), f.Raw, basePod(f), func(context.Context, *core.Pod) error {
+		called = true
+		return nil
+	})
+	if err == nil || called {
+		t.Fatal("Pending backend-held drain admitted a new owner Pod")
+	}
+}
+
 func TestStopAndDrainWaitsForActualPodAPIReturnAndBlocksDequeue(t *testing.T) {
 	f, r := rig(t)
 	ctx := context.Background()

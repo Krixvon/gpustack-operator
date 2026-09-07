@@ -15,6 +15,7 @@ import (
 
 	storage "gpustack.ai/gpustack/api/storageintent/v1alpha1"
 	kubefake "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/fake"
+	"gpustack.ai/gpustack/pkg/storageintent/placementadmission"
 	"gpustack.ai/gpustack/pkg/storageintent/placementlease"
 	"gpustack.ai/gpustack/pkg/storageintent/placementname"
 )
@@ -41,6 +42,35 @@ type producerFixture struct {
 	host     *hostFixture
 	intent   *storage.NFSDetachIntent
 	lease    *coordination.Lease
+	fence    *fenceFixture
+}
+
+type fenceFixture struct {
+	client *kubefake.Clientset
+	fresh  bool
+}
+
+func (f *fenceFixture) Observe(context.Context, string) error { return nil }
+
+func (f *fenceFixture) ReadPublisherFence(ctx context.Context, id string) (placementadmission.PublisherFenceReadback, error) {
+	if !f.fresh {
+		return placementadmission.PublisherFenceReadback{}, errUnavailable
+	}
+	name, _ := placementname.CanonicalName(id)
+	lease, err := f.client.CoordinationV1().Leases("release").Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		return placementadmission.PublisherFenceReadback{}, err
+	}
+	request := placementadmission.DrainTuple{
+		LeaseUID: string(lease.UID), RequestResourceVersion: "request-rv", BackendHolderIdentity: *lease.Spec.HolderIdentity,
+		FenceEpoch: 2, TargetGeneration: 4, RequestID: "request-id",
+	}
+	ack := request
+	ack.OperatorPodUID = "operator-uid"
+	return placementadmission.PublisherFenceReadback{
+		Lease: lease, Request: request, Acknowledgement: ack,
+		LeaderPod: &core.Pod{ObjectMeta: meta.ObjectMeta{UID: "operator-uid"}}, CurrentLeaderPodUID: "operator-uid", Now: "2026-09-07T00:00:00Z",
+	}, nil
 }
 
 func newProducerFixture(t *testing.T) *producerFixture {
@@ -79,11 +109,12 @@ func newProducerFixture(t *testing.T) *producerFixture {
 		return false, nil, nil
 	})
 	host := new(hostFixture)
-	producer, err := New(Config{Namespace: "release", NodeName: "node-a", Timeout: 10 * time.Second}, client, host)
+	fence := &fenceFixture{client: client, fresh: true}
+	producer, err := New(Config{Namespace: "release", NodeName: "node-a", Timeout: 10 * time.Second}, client, host, fence)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &producerFixture{producer: producer, client: client, host: host, intent: intent, lease: lease}
+	return &producerFixture{producer: producer, client: client, host: host, intent: intent, lease: lease, fence: fence}
 }
 
 func TestReconcileUnmountsBeforeImmutableReceipt(t *testing.T) {
@@ -111,6 +142,17 @@ func TestReconcileStaleLeaseRemainsPending(t *testing.T) {
 	}
 	if len(f.host.attempts) != 0 {
 		t.Fatal("stale Lease reached unmount")
+	}
+}
+
+func TestReconcileCurrentLookingButUnprovenFreshLeaseRemainsPending(t *testing.T) {
+	f := newProducerFixture(t)
+	f.fence.fresh = false
+	if err := f.producer.Reconcile(context.Background(), f.intent.DeepCopy()); !errors.Is(err, errUnavailable) {
+		t.Fatalf("err=%v", err)
+	}
+	if len(f.host.attempts) != 0 {
+		t.Fatal("unproven Lease reached irreversible unmount")
 	}
 }
 

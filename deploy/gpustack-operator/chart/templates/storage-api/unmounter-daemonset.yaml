@@ -1,6 +1,8 @@
 {{- if and .Values.storageAPI.enabled .Values.storageAPI.unmounter.enabled }}
 {{- $namespace := default (include "gpustack-operator.namespace" .) .Values.storageAPI.releaseNamespace }}
 {{- $name := printf "%s-storage-unmounter" (include "gpustack-operator.worker.fullname" .) }}
+{{- $operatorNamespace := include "gpustack-operator.namespace" . }}
+{{- $operatorAccount := include "gpustack-operator.worker.fullname" . }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -56,6 +58,10 @@ spec:
             - --kubelet-root={{ .Values.storageAPI.unmounter.kubeletRoot }}
             - --journal-dir={{ .Values.storageAPI.unmounter.journalDir }}
             - --operation-timeout={{ .Values.storageAPI.unmounter.operationTimeout }}
+            - --leader-lease-name={{ .Values.storageAPI.leaderLeaseName }}
+            - --leader-lease-duration={{ .Values.storageAPI.leaderLeaseDuration }}
+            - --operator-namespace={{ $operatorNamespace }}
+            - --operator-service-account={{ $operatorAccount }}
           env:
             - name: KUBERNETES_NODE_NAME
               valueFrom:

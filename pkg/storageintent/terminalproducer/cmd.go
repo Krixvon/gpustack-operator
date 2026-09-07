@@ -12,16 +12,18 @@ import (
 	klog "k8s.io/klog/v2"
 
 	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes"
+	"gpustack.ai/gpustack/pkg/storageintent/placementlease"
 )
 
 type options struct {
-	namespace, nodeName, kubeletRoot, journalDir string
-	timeout                                      time.Duration
+	namespace, nodeName, kubeletRoot, journalDir        string
+	leaderLeaseName, operatorNamespace, operatorAccount string
+	timeout, leaderLeaseDuration                        time.Duration
 }
 
 // NewCommand returns the dedicated node-local terminal producer command.
 func NewCommand() *cobra.Command {
-	o := &options{kubeletRoot: "/var/lib/kubelet", journalDir: "/var/lib/gpustack/storage-unmounter", timeout: 10 * time.Second}
+	o := &options{kubeletRoot: "/var/lib/kubelet", journalDir: "/var/lib/gpustack/storage-unmounter", timeout: 10 * time.Second, leaderLeaseDuration: 15 * time.Second}
 	c := &cobra.Command{
 		Use:   "storage-unmounter",
 		Short: "publishes fenced node-local NFS unmount receipts",
@@ -37,6 +39,10 @@ func (o *options) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.kubeletRoot, "kubelet-root", o.kubeletRoot, "absolute host kubelet root")
 	fs.StringVar(&o.journalDir, "journal-dir", o.journalDir, "absolute durable node-local journal directory")
 	fs.DurationVar(&o.timeout, "operation-timeout", o.timeout, "whole reconciliation deadline (maximum 10s)")
+	fs.StringVar(&o.leaderLeaseName, "leader-lease-name", "", "exact operator leader-election Lease name")
+	fs.DurationVar(&o.leaderLeaseDuration, "leader-lease-duration", o.leaderLeaseDuration, "exact operator leader-election Lease duration")
+	fs.StringVar(&o.operatorNamespace, "operator-namespace", "", "namespace containing operator leader Pods")
+	fs.StringVar(&o.operatorAccount, "operator-service-account", "", "operator leader ServiceAccount name")
 }
 
 func (o *options) run(ctx context.Context) error {
@@ -53,12 +59,29 @@ func (o *options) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	producer, err := New(Config{Namespace: o.namespace, NodeName: o.nodeName, Timeout: o.timeout}, client, host)
+	leader, err := placementlease.NewLeaderObserver(placementlease.LeaderConfig{
+		Namespace: o.namespace, Name: o.leaderLeaseName, OperatorNamespace: o.operatorNamespace,
+		OperatorServiceAccount: o.operatorAccount, Duration: o.leaderLeaseDuration,
+	}, client)
+	if err != nil {
+		return err
+	}
+	fence, err := placementlease.NewDirectFenceObserver(client, leader)
+	if err != nil {
+		return err
+	}
+	producer, err := New(Config{Namespace: o.namespace, NodeName: o.nodeName, Timeout: o.timeout}, client, host, fence)
 	if err != nil {
 		return err
 	}
 	klog.InfoS("starting node-local storage unmounter", "namespace", o.namespace, "node", o.nodeName)
-	err = producer.Run(ctx)
+	child, cancel := context.WithCancel(ctx)
+	results := make(chan error, 2)
+	go func() { results <- leader.Run(child) }()
+	go func() { results <- producer.Run(child) }()
+	err = <-results
+	cancel()
+	<-results
 	if errors.Is(err, context.Canceled) {
 		return nil
 	}

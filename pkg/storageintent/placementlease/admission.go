@@ -257,6 +257,13 @@ func (h *Handler) backendMutation(ctx context.Context, r admission.Request, id s
 	if h.deps.Backend == nil {
 		return errUnavailable
 	}
+	// The in-process production observer must witness absence/the prior epoch
+	// before this admitted write can commit. That gives the later ack observer a
+	// private monotonic baseline; the mutation itself still needs every check
+	// below and this selection grants no authority.
+	if observer, ok := h.deps.Publisher.(*DirectFenceObserver); ok {
+		_ = observer.Observe(ctx, id)
+	}
 	publication, err := h.deps.Backend.ReadPublication(ctx, id)
 	if err != nil || publication.InstancePublicID != id || publication.PublicationGeneration <= 0 {
 		return errUnavailable

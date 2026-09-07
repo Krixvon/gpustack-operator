@@ -22,6 +22,15 @@ storageAPI:
   caBundlePEM: ""
   # -- Current operator leader-election Lease protected by admission.
   leaderLeaseName: worker.gpustack.ai
+  # -- Exact duration used by both manager election and admission observation.
+  leaderLeaseDuration: 15s
+  # -- Authenticated, read-only Backend authority transport.
+  backendReader:
+    # -- Trusted HTTPS origin; the fixed /v2/internal/nfs-placement path is appended.
+    url: ""
+    # -- Existing Secret containing the exact cluster SYSTEM principal API key.
+    credentialSecretName: ""
+    credentialSecretKey: api-key
   # -- Dedicated read-only NFS reachability probe. Separately default-off.
   probe:
     enabled: false

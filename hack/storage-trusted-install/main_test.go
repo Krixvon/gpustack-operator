@@ -243,6 +243,7 @@ func TestHelmTemplateCarriesTheSignedPermittedGVRContract(t *testing.T) {
 	}
 	values, err := chartutil.CoalesceValues(chart, map[string]any{"storageAPI": map[string]any{
 		"enabled": true, "admissionRuntimeReady": true, "caBundlePEM": "test-ca", "releaseNamespace": "release-a",
+		"backendReader": map[string]any{"url": "https://backend.example", "credentialSecretName": "reader-key"},
 	}})
 	if err != nil {
 		t.Fatal(err)

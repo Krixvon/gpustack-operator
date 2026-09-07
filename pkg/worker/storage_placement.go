@@ -3,14 +3,20 @@ package worker
 import (
 	"context"
 	"errors"
+	"net/http"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 
+	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes"
 	"gpustack.ai/gpustack/pkg/manager"
 	"gpustack.ai/gpustack/pkg/storageintent/placementadmission"
 	"gpustack.ai/gpustack/pkg/storageintent/placementlease"
+	"gpustack.ai/gpustack/pkg/storageintent/placementname"
 	"gpustack.ai/gpustack/pkg/storageintent/placementread"
 	"gpustack.ai/gpustack/pkg/storageintent/podplacement"
 	"gpustack.ai/gpustack/pkg/storageintent/terminaladmission"
@@ -19,18 +25,19 @@ import (
 	"gpustack.ai/gpustack/pkg/worker/extensionapis"
 )
 
-// StoragePlacementConfig is a programmatic, default-off configuration seam.
-// Backend must be the authenticated, server-bound reader implementation; there
-// is intentionally no DTO registration, HTTP endpoint, token or CLI enable flag.
-// Instances selects names to observe from trusted runtime lifecycle tracking;
-// selecting an identity is not authority and does not add a cluster-wide LIST.
+// StoragePlacementConfig is a default-off process bootstrap seam. Backend must
+// be the authenticated server-bound reader implementation. Instances is only a
+// test override; production discovers candidate identities from exact current
+// publisher Leases, and selection itself grants no authority.
 type StoragePlacementConfig struct {
-	Enabled               bool
-	Backend               placementread.BackendReader
-	BackendServiceAccount placementadmission.ServiceAccount
-	ReceiptServiceAccount terminaladmission.ServiceAccount
-	TerminalClient        dynamic.Interface
-	Instances             func() []string
+	Enabled                bool
+	ReleaseNamespace       string
+	Backend                placementread.BackendReader
+	BackendServiceAccount  placementadmission.ServiceAccount
+	ReceiptServiceAccount  terminaladmission.ServiceAccount
+	OperatorServiceAccount placementadmission.ServiceAccount
+	TerminalClient         dynamic.Interface
+	Instances              func() []string
 }
 
 type storagePlacementRuntime struct {
@@ -43,7 +50,7 @@ type storagePlacementRuntime struct {
 	pods      *podplacement.Handler
 	snapshots *placementadmission.Handler
 	terminals *terminaladmission.Handler
-	instances func() []string
+	instances func(context.Context) ([]string, error)
 	podUID    string
 }
 
@@ -51,18 +58,23 @@ func newStoragePlacementRuntime(c *StoragePlacementConfig, m *manager.Config) (*
 	if c == nil || !c.Enabled {
 		return nil, nil
 	}
-	if m == nil || m.PodUIDLeaderIdentity == nil || !m.KubeLeaderElection || c.Backend == nil || c.Instances == nil {
+	if m == nil || m.PodUIDLeaderIdentity == nil || !m.KubeLeaderElection || c.Backend == nil || c.ReleaseNamespace == "" ||
+		m.KubeLeaderNamespace != c.ReleaseNamespace {
 		return nil, errors.New("storage placement runtime prerequisites unavailable")
 	}
 	i := m.PodUIDLeaderIdentity
-	reader, err := placementread.NewReader(m.LoopbackKubeClient, c.Backend, i.Namespace)
+	if i.Namespace != c.OperatorServiceAccount.Namespace || i.ServiceAccountName != c.OperatorServiceAccount.Name {
+		return nil, errors.New("storage placement operator identity mismatch")
+	}
+	reader, err := placementread.NewReader(m.LoopbackKubeClient, c.Backend, c.ReleaseNamespace)
 	if err != nil {
 		return nil, err
 	}
 	leader,
 		err := placementlease.NewLeaderObserver(placementlease.LeaderConfig{
-		Namespace:              i.Namespace,
+		Namespace:              c.ReleaseNamespace,
 		Name:                   m.KubeLeaderElectionID,
+		OperatorNamespace:      c.OperatorServiceAccount.Namespace,
 		OperatorServiceAccount: i.ServiceAccountName,
 		Duration:               m.KubeLeaderLease,
 	},
@@ -85,7 +97,7 @@ func newStoragePlacementRuntime(c *StoragePlacementConfig, m *manager.Config) (*
 	leases,
 		err := placementlease.NewHandler(placementlease.Config{
 		Enabled:         true,
-		Namespace:       i.Namespace,
+		Namespace:       c.ReleaseNamespace,
 		BackendUsername: "system:serviceaccount:" + c.BackendServiceAccount.Namespace + ":" + c.BackendServiceAccount.Name,
 	},
 		placementlease.Dependencies{
@@ -105,13 +117,10 @@ func newStoragePlacementRuntime(c *StoragePlacementConfig, m *manager.Config) (*
 	}
 	snapshots,
 		err := placementadmission.NewHandler(placementadmission.Config{
-		Enabled:               true,
-		ReleaseNamespace:      i.Namespace,
-		BackendServiceAccount: c.BackendServiceAccount,
-		OperatorServiceAccount: placementadmission.ServiceAccount{
-			Namespace: i.Namespace,
-			Name:      i.ServiceAccountName,
-		},
+		Enabled:                true,
+		ReleaseNamespace:       c.ReleaseNamespace,
+		BackendServiceAccount:  c.BackendServiceAccount,
+		OperatorServiceAccount: c.OperatorServiceAccount,
 	},
 		placementadmission.Dependencies{
 			Clients: m.LoopbackKubeClient,
@@ -133,16 +142,13 @@ func newStoragePlacementRuntime(c *StoragePlacementConfig, m *manager.Config) (*
 	}
 	terminals, err := terminaladmission.NewHandler(terminaladmission.Config{
 		Enabled:          true,
-		ReleaseNamespace: i.Namespace,
+		ReleaseNamespace: c.ReleaseNamespace,
 		BackendServiceAccount: terminaladmission.ServiceAccount{
 			Namespace: c.BackendServiceAccount.Namespace,
 			Name:      c.BackendServiceAccount.Name,
 		},
-		ReceiptServiceAccount: c.ReceiptServiceAccount,
-		OperatorServiceAccount: terminaladmission.ServiceAccount{
-			Namespace: i.Namespace,
-			Name:      i.ServiceAccountName,
-		},
+		ReceiptServiceAccount:  c.ReceiptServiceAccount,
+		OperatorServiceAccount: terminaladmission.ServiceAccount(c.OperatorServiceAccount),
 	}, terminaladmission.Dependencies{
 		Clients:  m.LoopbackKubeClient,
 		Carriers: carrierClient,
@@ -152,10 +158,16 @@ func newStoragePlacementRuntime(c *StoragePlacementConfig, m *manager.Config) (*
 	if err != nil {
 		return nil, err
 	}
+	instances := func(ctx context.Context) ([]string, error) {
+		return currentPublisherInstances(ctx, m.LoopbackKubeClient, c.ReleaseNamespace)
+	}
+	if c.Instances != nil {
+		instances = func(context.Context) ([]string, error) { return c.Instances(), nil }
+	}
 	return &storagePlacementRuntime{
 		reader: reader, leader: leader, fence: fence, gate: gate, ack: ack,
 		leases: leases, pods: pods, snapshots: snapshots, terminals: terminals,
-		instances: c.Instances, podUID: i.PodUID,
+		instances: instances, podUID: i.PodUID,
 	}, nil
 }
 
@@ -174,11 +186,25 @@ func (s *storagePlacementRuntime) wire(w *Worker) error {
 	r.StoragePlacement = s.gate
 	extensionapis.ConfigureStoragePlacement(s.reader)
 	mu := w.APIServer.Handler.NonGoRestfulMux
-	mu.Handle(placementlease.WebhookPath, s.leases.HTTPWebhook())
-	mu.Handle(podplacement.WebhookPath, s.pods.HTTPWebhook())
-	mu.Handle(placementadmission.WebhookPath, s.snapshots.HTTPWebhook())
-	mu.Handle(terminaladmission.WebhookPath, s.terminals.HTTPWebhook())
+	for path, handler := range s.webhookHandlers() {
+		mu.Handle(path, handler)
+	}
 	return nil
+}
+
+// webhookHandlers is the single endpoint inventory used by production wiring.
+// Keeping it explicit also lets composition tests prove that a constructed
+// runtime reaches every handler without starting an API server or cluster.
+func (s *storagePlacementRuntime) webhookHandlers() map[string]http.Handler {
+	if s == nil {
+		return nil
+	}
+	return map[string]http.Handler{
+		placementlease.WebhookPath:     s.leases.HTTPWebhook(),
+		podplacement.WebhookPath:       s.pods.HTTPWebhook(),
+		placementadmission.WebhookPath: s.snapshots.HTTPWebhook(),
+		terminaladmission.WebhookPath:  s.terminals.HTTPWebhook(),
+	}
 }
 
 // run is a real lifecycle driver, not an empty drainer. All replicas observe;
@@ -200,7 +226,11 @@ func (s *storagePlacementRuntime) run(ctx context.Context) error {
 	defer workers.Wait()
 	slots := make(chan struct{}, 16)
 	for {
-		for _, id := range s.instances() {
+		instances, err := s.instances(ctx)
+		if err != nil {
+			instances = nil
+		}
+		for _, id := range instances {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -247,4 +277,52 @@ func (s *storagePlacementRuntime) run(ctx context.Context) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+func currentPublisherInstances(ctx context.Context, clients kubernetes.Interface, namespace string) ([]string, error) {
+	if clients == nil || namespace == "" {
+		return nil, errors.New("storage placement instance inventory unavailable")
+	}
+	ids := make(map[string]bool)
+	version, token := "", ""
+	seen := make(map[string]bool)
+	for page := 0; page < 100; page++ {
+		list, err := clients.CoordinationV1().Leases(namespace).List(ctx, meta.ListOptions{Limit: 200, Continue: token})
+		if err != nil || list == nil || list.ResourceVersion == "" || len(list.Items) > 200 {
+			return nil, errors.New("storage placement instance inventory unavailable")
+		}
+		if page == 0 {
+			version = list.ResourceVersion
+		} else if list.ResourceVersion != version {
+			return nil, errors.New("storage placement instance inventory changed")
+		}
+		for i := range list.Items {
+			lease := &list.Items[i]
+			if lease.Spec.HolderIdentity == nil || !strings.HasPrefix(*lease.Spec.HolderIdentity, "backend-publisher/") {
+				continue
+			}
+			id := strings.TrimPrefix(*lease.Spec.HolderIdentity, "backend-publisher/")
+			name, err := placementname.CanonicalName(id)
+			if err != nil || name != lease.Name || lease.Namespace != namespace || lease.UID == "" || lease.ResourceVersion == "" || lease.DeletionTimestamp != nil {
+				return nil, errors.New("storage placement instance inventory invalid")
+			}
+			ids[id] = true
+			if len(ids) > 1000 {
+				return nil, errors.New("storage placement instance inventory exceeded")
+			}
+		}
+		if list.Continue == "" {
+			result := make([]string, 0, len(ids))
+			for id := range ids {
+				result = append(result, id)
+			}
+			sort.Strings(result)
+			return result, nil
+		}
+		if len(list.Items) == 0 || seen[list.Continue] {
+			return nil, errors.New("storage placement instance inventory unavailable")
+		}
+		seen[list.Continue], token = true, list.Continue
+	}
+	return nil, errors.New("storage placement instance inventory exceeded")
 }

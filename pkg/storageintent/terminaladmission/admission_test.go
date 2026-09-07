@@ -84,7 +84,7 @@ func newFixture(t *testing.T) *fixture {
 			RelationshipPublicID: "relationship-a", CandidatePlacementRevision: &candidateRevision, CandidateDigest: &candidateDigest,
 		},
 	}
-	stop := true
+	stop := false
 	instance := &workerv1alpha1.Instance{
 		ObjectMeta: meta.ObjectMeta{Namespace: "workload", Name: "raw-instance", UID: "instance-uid", ResourceVersion: "20"},
 		Spec: workerv1alpha1.InstanceSpec{Stop: &stop, Volume: workerv1alpha1.InstanceVolume{
@@ -154,6 +154,8 @@ func terminalizeFixture(t *testing.T, f *fixture) {
 		t.Fatal(err)
 	}
 	instance.Status.Phase, instance.Status.NodeName = "Stopped", ""
+	stop := true
+	instance.Spec.Stop = &stop
 	if _, err = f.clients.WorkerV1alpha1().Instances("workload").Update(context.Background(), instance, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -243,6 +245,79 @@ func TestHandleCurrentIntentAndNodeBoundReceipt(t *testing.T) {
 	addNodeIdentity(&receipt, "node-a", "node-uid")
 	if response := f.h.Handle(context.Background(), receipt); !response.Allowed {
 		t.Fatal("current node-bound receipt denied", response.Result)
+	}
+}
+
+func TestPreStopIntentRequiresExactPendingBackendFenceAndReadyOwners(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*testing.T, *fixture)
+	}{
+		{"active snapshot", func(t *testing.T, f *fixture) {
+			t.Helper()
+			name, err := placementname.CanonicalName("ins_A")
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := f.clients.StorageIntentV1alpha1().NFSPlacementSnapshots("release").Get(context.Background(), name, meta.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot.Spec.Phase = "Active"
+			snapshot.Spec.CandidatePlacementRevision = nil
+			snapshot.Spec.CandidateDigest = nil
+			if _, err = f.clients.StorageIntentV1alpha1().NFSPlacementSnapshots("release").Update(context.Background(), snapshot, meta.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"operator holder", func(t *testing.T, f *fixture) {
+			t.Helper()
+			name, err := placementname.CanonicalName("ins_A")
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease, err := f.clients.CoordinationV1().Leases("release").Get(context.Background(), name, meta.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			holder := "operator/operator-uid"
+			lease.Spec.HolderIdentity = &holder
+			updated, err := f.clients.CoordinationV1().Leases("release").Update(context.Background(), lease, meta.UpdateOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.fence.state.Lease = updated.DeepCopy()
+		}},
+		{"foreign backend fence", func(_ *testing.T, f *fixture) {
+			f.fence.state.Request.BackendHolderIdentity = "backend-publisher/foreign"
+		}},
+		{"non-ready instance", func(t *testing.T, f *fixture) {
+			t.Helper()
+			instance, err := f.clients.WorkerV1alpha1().Instances("workload").Get(context.Background(), "raw-instance", meta.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			instance.Status.Phase = "Stopping"
+			if _, err = f.clients.WorkerV1alpha1().Instances("workload").Update(context.Background(), instance, meta.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"owner set changed", func(t *testing.T, f *fixture) {
+			t.Helper()
+			if err := f.clients.CoreV1().Pods("workload").Delete(context.Background(), "raw-instance", meta.DeleteOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			test.change(t, f)
+			req := request(t, intentKind, objectMap(intentKind, "release", f.name, f.binding))
+			if response := f.h.Handle(context.Background(), req); response.Allowed {
+				t.Fatal("pre-stop intent admitted without exact Pending backend fence and Ready owners")
+			}
+		})
 	}
 }
 

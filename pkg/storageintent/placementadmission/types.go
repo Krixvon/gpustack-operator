@@ -37,7 +37,7 @@ type Config struct {
 
 func (c Config) validate() error {
 	if len(validation.IsDNS1123Label(c.ReleaseNamespace)) != 0 || !c.BackendServiceAccount.valid() ||
-		!c.OperatorServiceAccount.valid() || c.OperatorServiceAccount.Namespace != c.ReleaseNamespace ||
+		!c.OperatorServiceAccount.valid() ||
 		c.OperatorServiceAccount == c.BackendServiceAccount {
 		return errWire
 	}

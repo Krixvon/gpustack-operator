@@ -17,7 +17,7 @@ import (
 func TestPodUIDLeaderLockUsesReadbackAndExistingIdentity(t *testing.T) {
 	p := &core.Pod{ObjectMeta: meta.ObjectMeta{Namespace: systemname.NamespaceName, Name: "operator-0", UID: "real-pod-uid"}, Spec: core.PodSpec{ServiceAccountName: "operator"}}
 	c := Config{
-		KubeLeaderElection: true, KubeLeaderElectionID: "leader.gpustack.ai", KubeLeaderLease: 21 * time.Second, KubeLeaderRenewTimeout: 12 * time.Second,
+		KubeLeaderElection: true, KubeLeaderNamespace: systemname.NamespaceName, KubeLeaderElectionID: "leader.gpustack.ai", KubeLeaderLease: 21 * time.Second, KubeLeaderRenewTimeout: 12 * time.Second,
 		LoopbackKubeClient: fake.NewSimpleClientset(p), LoopbackKubeHTTPClient: &http.Client{}, LoopbackKubeRestConfig: rest.Config{Host: "https://unused.invalid"},
 		PodUIDLeaderIdentity: &PodUIDLeaderIdentity{systemname.NamespaceName, "operator-0", "real-pod-uid", "operator"},
 	}

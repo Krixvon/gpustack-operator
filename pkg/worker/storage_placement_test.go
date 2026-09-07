@@ -25,24 +25,27 @@ func TestStoragePlacementDefaultOffAndRequiredComposition(t *testing.T) {
 	}
 	f := fixture.New(t)
 	c := &StoragePlacementConfig{
-		Enabled: true,
-		Backend: f,
+		Enabled:          true,
+		ReleaseNamespace: "release",
+		Backend:          f,
 		BackendServiceAccount: placementadmission.ServiceAccount{
 			Namespace: "backend",
 			Name:      "publisher",
 		},
-		ReceiptServiceAccount: terminaladmission.ServiceAccount{Namespace: "release", Name: "unmounter"},
-		TerminalClient:        dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
-		Instances:             func() []string { return []string{"instance"} },
+		ReceiptServiceAccount:  terminaladmission.ServiceAccount{Namespace: "release", Name: "unmounter"},
+		OperatorServiceAccount: placementadmission.ServiceAccount{Namespace: "operator-system", Name: "operator"},
+		TerminalClient:         dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
+		Instances:              func() []string { return []string{"instance"} },
 	}
 	m := &manager.Config{
 		LoopbackKubeClient:   f.Clients,
 		KubeLeaderElection:   true,
+		KubeLeaderNamespace:  "release",
 		KubeLeaderElectionID: "leader.gpustack.ai",
 		KubeLeaderLease:      15 * time.Second,
 
 		PodUIDLeaderIdentity: &manager.PodUIDLeaderIdentity{
-			Namespace:          "release",
+			Namespace:          "operator-system",
 			PodName:            "operator",
 			PodUID:             "operator-uid",
 			ServiceAccountName: "operator",

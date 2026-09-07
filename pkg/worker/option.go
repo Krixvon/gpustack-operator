@@ -64,6 +64,8 @@ type Options struct {
 
 	// Device Manager.
 	Manufacturers []string
+
+	storagePlacement storagePlacementOptions
 }
 
 func NewOptions() *Options {
@@ -157,6 +159,7 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	// Device Manager.
 	fs.StringSliceVar(&o.Manufacturers, "manufacturer", o.Manufacturers,
 		"comma separated list of manufacturers to detect.")
+	o.storagePlacement.addFlags(fs)
 }
 
 func (o *Options) Validate(ctx context.Context) error {
@@ -216,6 +219,9 @@ func (o *Options) Validate(ctx context.Context) error {
 				"valid manufacturers: " + strings.Join(knownManufacturers, ","))
 		}
 	}
+	if err := o.storagePlacement.validate(); err != nil {
+		return err
+	}
 
 	return nil
 }
@@ -228,6 +234,10 @@ func (o *Options) Complete(ctx context.Context) (*Config, error) {
 	)
 
 	mgrConfig, err := o.ManagerOptions.Complete(ctx)
+	if err != nil {
+		return nil, err
+	}
+	storagePlacement, err := o.storagePlacement.complete(mgrConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -362,5 +372,6 @@ func (o *Options) Complete(ctx context.Context) (*Config, error) {
 		KubeNativeClient:    lpCli,
 		KubeNativeInformer:  lpInf,
 		ExternalAPIServices: o.ExternalAPIServices,
+		StoragePlacement:    storagePlacement,
 	}, nil
 }
