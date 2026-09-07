@@ -2115,7 +2115,7 @@ truthful); after T13 (the headline claim is measured and recorded).
   `cann9.0-910b-sglang0.5.18` is.
 
 - [x] **T12a · e2e: the functional cases that need no accelerator**
-  **SPLIT FROM T12, WHOSE CHECKBOX HAD THE WRONG GRAIN.** Its Gate named a two-GPU node, which is
+  **SPLIT FROM TASK 12, WHOSE CHECKBOX HAD THE WRONG GRAIN.** Its Gate named a two-GPU node, which is
   what case-45's serving rows need and what case-47 and case-48 never needed: the first proves
   block sharing through the store's own client, the second asserts a FAILURE (`CacheAttached` not
   `True`) and so needs no engine that succeeds. A single checkbox over two different blockers can
@@ -2199,7 +2199,7 @@ truthful); after T13 (the headline claim is measured and recorded).
   exit code answers "did anything fail" rather than "did anything run".
 
 - [ ] **T12b · e2e: case-45's serving rows**
-  Split from T12. The refusal surface, the controller-level condition, the replica-rendering row and
+  Split from Task 12. The refusal surface, the controller-level condition, the replica-rendering row and
   the chart guard are all green on a single-node cluster with no accelerator — measured, 13 PASS /
   0 FAIL / 3 SKIP. What is left is the half that needs a container which actually serves.
   Owns: the three SKIP rows in `.claude/skills/gpustack-operator-e2e/cases/case-45.sh`
