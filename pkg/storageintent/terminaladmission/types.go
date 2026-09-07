@@ -37,7 +37,8 @@ func (c Config) validate() error {
 	if len(validation.IsDNS1123Label(c.ReleaseNamespace)) != 0 || !c.BackendServiceAccount.valid() ||
 		!c.ReceiptServiceAccount.valid() || !c.OperatorServiceAccount.valid() ||
 		c.ReceiptServiceAccount.Namespace != c.ReleaseNamespace || c.OperatorServiceAccount.Namespace != c.ReleaseNamespace ||
-		c.BackendServiceAccount == c.ReceiptServiceAccount || c.OperatorServiceAccount == c.ReceiptServiceAccount {
+		c.BackendServiceAccount == c.ReceiptServiceAccount || c.OperatorServiceAccount == c.ReceiptServiceAccount ||
+		c.BackendServiceAccount == c.OperatorServiceAccount {
 		return errUnavailable
 	}
 	return nil

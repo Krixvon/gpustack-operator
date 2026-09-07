@@ -16,9 +16,148 @@ import (
 
 func GetCustomResourceDefinitions() map[string]*v1.CustomResourceDefinition {
 	return map[string]*v1.CustomResourceDefinition{
+		"NFSDetachIntent":            crd_gpustack_api_storageintent_v1alpha1_NFSDetachIntent(),
 		"NFSPlacementSnapshot":       crd_gpustack_api_storageintent_v1alpha1_NFSPlacementSnapshot(),
 		"NFSReachabilityObservation": crd_gpustack_api_storageintent_v1alpha1_NFSReachabilityObservation(),
 		"NFSReachabilityProbe":       crd_gpustack_api_storageintent_v1alpha1_NFSReachabilityProbe(),
+		"NFSUnmountReceipt":          crd_gpustack_api_storageintent_v1alpha1_NFSUnmountReceipt(),
+	}
+}
+
+func crd_gpustack_api_storageintent_v1alpha1_NFSDetachIntent() *v1.CustomResourceDefinition {
+	return &v1.CustomResourceDefinition{
+		TypeMeta: metav1.TypeMeta{
+			APIVersion: "apiextensions.k8s.io/v1",
+			Kind:       "CustomResourceDefinition",
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "nfsdetachintents.storage.gpustack.ai",
+		},
+		Spec: v1.CustomResourceDefinitionSpec{
+			Group: "storage.gpustack.ai",
+			Names: v1.CustomResourceDefinitionNames{
+				Plural:   "nfsdetachintents",
+				Singular: "nfsdetachintent",
+				Kind:     "NFSDetachIntent",
+				ListKind: "NFSDetachIntentList",
+			},
+			Scope: "Namespaced",
+			Versions: []v1.CustomResourceDefinitionVersion{
+				{
+					Name:    "v1alpha1",
+					Served:  true,
+					Storage: true,
+					Schema: &v1.CustomResourceValidation{
+						OpenAPIV3Schema: &v1.JSONSchemaProps{
+							Description: "NFSDetachIntent is a Backend-created, namespaced, immutable request. Only a\nBackend UID/RV-preconditioned cleanup may remove it after terminalization.",
+							Type:        "object",
+							Required: []string{
+								"spec",
+							},
+							Properties: map[string]v1.JSONSchemaProps{
+								"apiVersion": {
+									Type: "string",
+								},
+								"kind": {
+									Type: "string",
+								},
+								"metadata": {
+									Type: "object",
+								},
+								"spec": {
+									Type: "object",
+									Required: []string{
+										"contractVersion",
+										"publicationGeneration",
+										"leaseUID",
+										"leaseResourceVersion",
+										"fenceEpoch",
+										"holderIdentity",
+										"instancePublicID",
+										"instanceUID",
+										"relationshipPublicID",
+										"pvUID",
+										"ownerPodUIDs",
+										"nodePublicID",
+										"nodeUID",
+									},
+									Properties: map[string]v1.JSONSchemaProps{
+										"contractVersion": {
+											Type:   "integer",
+											Format: "int32",
+											Enum: []v1.JSON{
+												{
+													Raw: []byte(`1`),
+												},
+											},
+										},
+										"fenceEpoch": {
+											Type:    "integer",
+											Format:  "int64",
+											Minimum: ptr.To[float64](1),
+										},
+										"holderIdentity": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"instancePublicID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"instanceUID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"leaseResourceVersion": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"leaseUID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"nodePublicID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"nodeUID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"ownerPodUIDs": {
+											Description: "OwnerPodUIDs is sorted, unique and atomically replaced.",
+											Type:        "array",
+											Items: &v1.JSONSchemaPropsOrArray{
+												Schema: &v1.JSONSchemaProps{
+													Type: "string",
+												},
+											},
+											Nullable:  true,
+											XListType: ptr.To[string]("atomic"),
+										},
+										"publicationGeneration": {
+											Type:    "integer",
+											Format:  "int64",
+											Minimum: ptr.To[float64](1),
+										},
+										"pvUID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"relationshipPublicID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+									},
+									XPreserveUnknownFields: ptr.To[bool](true),
+								},
+							},
+							XPreserveUnknownFields: ptr.To[bool](true),
+						},
+					},
+				},
+			},
+		},
 	}
 }
 
@@ -614,6 +753,135 @@ func crd_gpustack_api_storageintent_v1alpha1_NFSReachabilityProbe() *v1.CustomRe
 									},
 								},
 							},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+func crd_gpustack_api_storageintent_v1alpha1_NFSUnmountReceipt() *v1.CustomResourceDefinition {
+	return &v1.CustomResourceDefinition{
+		TypeMeta: metav1.TypeMeta{
+			APIVersion: "apiextensions.k8s.io/v1",
+			Kind:       "CustomResourceDefinition",
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "nfsunmountreceipts.storage.gpustack.ai",
+		},
+		Spec: v1.CustomResourceDefinitionSpec{
+			Group: "storage.gpustack.ai",
+			Names: v1.CustomResourceDefinitionNames{
+				Plural:   "nfsunmountreceipts",
+				Singular: "nfsunmountreceipt",
+				Kind:     "NFSUnmountReceipt",
+				ListKind: "NFSUnmountReceiptList",
+			},
+			Scope: "Namespaced",
+			Versions: []v1.CustomResourceDefinitionVersion{
+				{
+					Name:    "v1alpha1",
+					Served:  true,
+					Storage: true,
+					Schema: &v1.CustomResourceValidation{
+						OpenAPIV3Schema: &v1.JSONSchemaProps{
+							Description: "NFSUnmountReceipt is node-authored, namespaced and immutable. Missing\nreceipts intentionally have no timeout or forced-success representation;\nonly Backend UID/RV-preconditioned cleanup may remove an existing receipt.",
+							Type:        "object",
+							Required: []string{
+								"spec",
+							},
+							Properties: map[string]v1.JSONSchemaProps{
+								"apiVersion": {
+									Type: "string",
+								},
+								"kind": {
+									Type: "string",
+								},
+								"metadata": {
+									Type: "object",
+								},
+								"spec": {
+									Type: "object",
+									Required: []string{
+										"intentUID",
+									},
+									Properties: map[string]v1.JSONSchemaProps{
+										"contractVersion": {
+											Type:   "integer",
+											Format: "int32",
+											Enum: []v1.JSON{
+												{
+													Raw: []byte(`1`),
+												},
+											},
+										},
+										"fenceEpoch": {
+											Type:    "integer",
+											Format:  "int64",
+											Minimum: ptr.To[float64](1),
+										},
+										"holderIdentity": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"instancePublicID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"instanceUID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"intentUID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"leaseResourceVersion": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"leaseUID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"nodePublicID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"nodeUID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"ownerPodUIDs": {
+											Description: "OwnerPodUIDs is sorted, unique and atomically replaced.",
+											Type:        "array",
+											Items: &v1.JSONSchemaPropsOrArray{
+												Schema: &v1.JSONSchemaProps{
+													Type: "string",
+												},
+											},
+											Nullable:  true,
+											XListType: ptr.To[string]("atomic"),
+										},
+										"publicationGeneration": {
+											Type:    "integer",
+											Format:  "int64",
+											Minimum: ptr.To[float64](1),
+										},
+										"pvUID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+										"relationshipPublicID": {
+											Type:      "string",
+											MinLength: ptr.To[int64](1),
+										},
+									},
+									XPreserveUnknownFields: ptr.To[bool](true),
+								},
+							},
+							XPreserveUnknownFields: ptr.To[bool](true),
 						},
 					},
 				},

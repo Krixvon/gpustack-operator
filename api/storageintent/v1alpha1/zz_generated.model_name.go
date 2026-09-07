@@ -6,6 +6,16 @@
 package v1alpha1
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
+func (in NFSDetachIntent) OpenAPIModelName() string {
+	return "ai.gpustack.storage.v1alpha1.NFSDetachIntent"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in NFSDetachIntentList) OpenAPIModelName() string {
+	return "ai.gpustack.storage.v1alpha1.NFSDetachIntentList"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in NFSEligibleNode) OpenAPIModelName() string {
 	return "ai.gpustack.storage.v1alpha1.NFSEligibleNode"
 }
@@ -78,6 +88,26 @@ func (in NFSReachabilityProbeList) OpenAPIModelName() string {
 // OpenAPIModelName returns the OpenAPI model name for this type.
 func (in NFSReachabilityProbeSpec) OpenAPIModelName() string {
 	return "ai.gpustack.storage.v1alpha1.NFSReachabilityProbeSpec"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in NFSTerminalBinding) OpenAPIModelName() string {
+	return "ai.gpustack.storage.v1alpha1.NFSTerminalBinding"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in NFSUnmountReceipt) OpenAPIModelName() string {
+	return "ai.gpustack.storage.v1alpha1.NFSUnmountReceipt"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in NFSUnmountReceiptList) OpenAPIModelName() string {
+	return "ai.gpustack.storage.v1alpha1.NFSUnmountReceiptList"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in NFSUnmountReceiptSpec) OpenAPIModelName() string {
+	return "ai.gpustack.storage.v1alpha1.NFSUnmountReceiptSpec"
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.

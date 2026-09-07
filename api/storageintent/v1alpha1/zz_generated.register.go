@@ -66,12 +66,16 @@ func init() {
 // Adds the list of known types to Scheme.
 func addKnownTypes(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(SchemeGroupVersion,
+		&NFSDetachIntent{},
+		&NFSDetachIntentList{},
 		&NFSPlacementSnapshot{},
 		&NFSPlacementSnapshotList{},
 		&NFSReachabilityObservation{},
 		&NFSReachabilityObservationList{},
 		&NFSReachabilityProbe{},
 		&NFSReachabilityProbeList{},
+		&NFSUnmountReceipt{},
+		&NFSUnmountReceiptList{},
 	)
 	// AddToGroupVersion allows the serialization of client types like ListOptions.
 	v1.AddToGroupVersion(scheme, SchemeGroupVersion)

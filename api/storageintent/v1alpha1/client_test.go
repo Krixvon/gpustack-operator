@@ -18,6 +18,8 @@ func TestGeneratedStorageClientScopes(t *testing.T) {
 		{"nfsreachabilityprobes", ""},
 		{"nfsreachabilityobservations", "gpustack-system"},
 		{"nfsplacementsnapshots", "gpustack-system"},
+		{"nfsdetachintents", "gpustack-system"},
+		{"nfsunmountreceipts", "gpustack-system"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.resource, func(t *testing.T) {
@@ -32,6 +34,10 @@ func TestGeneratedStorageClientScopes(t *testing.T) {
 				_, err = client.NFSReachabilityObservations(tc.namespace).Create(context.Background(), &storage.NFSReachabilityObservation{ObjectMeta: metadata}, meta.CreateOptions{})
 			case "nfsplacementsnapshots":
 				_, err = client.NFSPlacementSnapshots(tc.namespace).Create(context.Background(), &storage.NFSPlacementSnapshot{ObjectMeta: metadata}, meta.CreateOptions{})
+			case "nfsdetachintents":
+				_, err = client.NFSDetachIntents(tc.namespace).Create(context.Background(), &storage.NFSDetachIntent{ObjectMeta: metadata}, meta.CreateOptions{})
+			case "nfsunmountreceipts":
+				_, err = client.NFSUnmountReceipts(tc.namespace).Create(context.Background(), &storage.NFSUnmountReceipt{ObjectMeta: metadata}, meta.CreateOptions{})
 			}
 			if err != nil {
 				t.Fatal(err)

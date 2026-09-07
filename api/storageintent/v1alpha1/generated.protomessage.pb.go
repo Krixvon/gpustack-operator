@@ -10,6 +10,10 @@
 
 package v1alpha1
 
+func (*NFSDetachIntent) ProtoMessage() {}
+
+func (*NFSDetachIntentList) ProtoMessage() {}
+
 func (*NFSEligibleNode) ProtoMessage() {}
 
 func (*NFSObservedNode) ProtoMessage() {}
@@ -39,5 +43,13 @@ func (*NFSReachabilityProbe) ProtoMessage() {}
 func (*NFSReachabilityProbeList) ProtoMessage() {}
 
 func (*NFSReachabilityProbeSpec) ProtoMessage() {}
+
+func (*NFSTerminalBinding) ProtoMessage() {}
+
+func (*NFSUnmountReceipt) ProtoMessage() {}
+
+func (*NFSUnmountReceiptList) ProtoMessage() {}
+
+func (*NFSUnmountReceiptSpec) ProtoMessage() {}
 
 func (*NFSVolumeTypeReference) ProtoMessage() {}

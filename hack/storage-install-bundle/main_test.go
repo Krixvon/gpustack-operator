@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,14 +32,20 @@ func TestGeneratedBundleContainsExactStorageCRDs(t *testing.T) {
 	if !bytes.Equal(data, committed) {
 		t.Fatal("committed storage API CRDs are not generator-exact")
 	}
+	digest := sha256.Sum256(data)
+	if got, want := hex.EncodeToString(digest[:]), "689f8df0d88687b3adbfa8ba3b8eb8abe055870e162288a9e862c477b7be1b13"; got != want {
+		t.Fatalf("canonical storage API digest %s, want %s", got, want)
+	}
 	parts := strings.Split(string(data), "---\n")
-	if len(parts) != 3 {
+	if len(parts) != 5 {
 		t.Fatalf("got %d CRDs", len(parts))
 	}
 	want := map[string]string{
+		"nfsdetachintents.storage.gpustack.ai":            "Namespaced",
 		"nfsreachabilityprobes.storage.gpustack.ai":       "Cluster",
 		"nfsreachabilityobservations.storage.gpustack.ai": "Namespaced",
 		"nfsplacementsnapshots.storage.gpustack.ai":       "Namespaced",
+		"nfsunmountreceipts.storage.gpustack.ai":          "Namespaced",
 	}
 	for _, part := range parts {
 		var object struct {

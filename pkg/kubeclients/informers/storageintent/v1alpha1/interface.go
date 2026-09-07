@@ -13,12 +13,16 @@ import (
 
 // Interface provides access to all the informers in this group version.
 type Interface interface {
+	// NFSDetachIntents returns a NFSDetachIntentInformer.
+	NFSDetachIntents() NFSDetachIntentInformer
 	// NFSPlacementSnapshots returns a NFSPlacementSnapshotInformer.
 	NFSPlacementSnapshots() NFSPlacementSnapshotInformer
 	// NFSReachabilityObservations returns a NFSReachabilityObservationInformer.
 	NFSReachabilityObservations() NFSReachabilityObservationInformer
 	// NFSReachabilityProbes returns a NFSReachabilityProbeInformer.
 	NFSReachabilityProbes() NFSReachabilityProbeInformer
+	// NFSUnmountReceipts returns a NFSUnmountReceiptInformer.
+	NFSUnmountReceipts() NFSUnmountReceiptInformer
 }
 
 type version struct {
@@ -30,6 +34,11 @@ type version struct {
 // New returns a new Interface.
 func New(f internalinterfaces.SharedInformerFactory, namespace string, tweakListOptions internalinterfaces.TweakListOptionsFunc) Interface {
 	return &version{factory: f, namespace: namespace, tweakListOptions: tweakListOptions}
+}
+
+// NFSDetachIntents returns a NFSDetachIntentInformer.
+func (v *version) NFSDetachIntents() NFSDetachIntentInformer {
+	return &nFSDetachIntentInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
 }
 
 // NFSPlacementSnapshots returns a NFSPlacementSnapshotInformer.
@@ -45,4 +54,9 @@ func (v *version) NFSReachabilityObservations() NFSReachabilityObservationInform
 // NFSReachabilityProbes returns a NFSReachabilityProbeInformer.
 func (v *version) NFSReachabilityProbes() NFSReachabilityProbeInformer {
 	return &nFSReachabilityProbeInformer{factory: v.factory, tweakListOptions: v.tweakListOptions}
+}
+
+// NFSUnmountReceipts returns a NFSUnmountReceiptInformer.
+func (v *version) NFSUnmountReceipts() NFSUnmountReceiptInformer {
+	return &nFSUnmountReceiptInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
 }

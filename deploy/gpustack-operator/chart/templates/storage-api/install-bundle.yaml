@@ -109,6 +109,31 @@ webhooks:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 metadata:
+  name: nfs-terminal-carriers.storage.gpustack.ai
+webhooks:
+  - name: nfs-terminal-carriers.storage.gpustack.ai
+    admissionReviewVersions: [v1]
+    failurePolicy: Fail
+    matchPolicy: Exact
+    sideEffects: None
+    timeoutSeconds: 5
+    clientConfig:
+      caBundle: {{ $ca | b64enc }}
+      service:
+        name: {{ include "gpustack-operator.worker.fullname" . }}
+        namespace: {{ include "gpustack-operator.namespace" . }}
+        path: /validate-storage-gpustack-ai-v1alpha1-nfsterminalcarriers
+        port: 443
+    rules:
+      - operations: ["*"]
+        apiGroups: [storage.gpustack.ai]
+        apiVersions: [v1alpha1]
+        resources: [nfsdetachintents, "nfsdetachintents/*", nfsunmountreceipts, "nfsunmountreceipts/*"]
+        scope: Namespaced
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
   name: placement-leases.storage.gpustack.ai
 webhooks:
   - name: placement-leases.storage.gpustack.ai

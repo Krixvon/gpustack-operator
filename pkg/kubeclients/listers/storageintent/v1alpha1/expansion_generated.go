@@ -7,6 +7,14 @@
 
 package v1alpha1
 
+// NFSDetachIntentListerExpansion allows custom methods to be added to
+// NFSDetachIntentLister.
+type NFSDetachIntentListerExpansion interface{}
+
+// NFSDetachIntentNamespaceListerExpansion allows custom methods to be added to
+// NFSDetachIntentNamespaceLister.
+type NFSDetachIntentNamespaceListerExpansion interface{}
+
 // NFSPlacementSnapshotListerExpansion allows custom methods to be added to
 // NFSPlacementSnapshotLister.
 type NFSPlacementSnapshotListerExpansion interface{}
@@ -26,3 +34,11 @@ type NFSReachabilityObservationNamespaceListerExpansion interface{}
 // NFSReachabilityProbeListerExpansion allows custom methods to be added to
 // NFSReachabilityProbeLister.
 type NFSReachabilityProbeListerExpansion interface{}
+
+// NFSUnmountReceiptListerExpansion allows custom methods to be added to
+// NFSUnmountReceiptLister.
+type NFSUnmountReceiptListerExpansion interface{}
+
+// NFSUnmountReceiptNamespaceListerExpansion allows custom methods to be added to
+// NFSUnmountReceiptNamespaceLister.
+type NFSUnmountReceiptNamespaceListerExpansion interface{}

@@ -1210,6 +1210,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &applyconfigurationschedulingv1.PriorityClassApplyConfiguration{}
 
 		// Group=storage.gpustack.ai, Version=v1alpha1
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSDetachIntent"):
+		return &applyconfigurationstorageintentv1alpha1.NFSDetachIntentApplyConfiguration{}
 	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSEligibleNode"):
 		return &applyconfigurationstorageintentv1alpha1.NFSEligibleNodeApplyConfiguration{}
 	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSObservedNode"):
@@ -1234,6 +1236,12 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &applyconfigurationstorageintentv1alpha1.NFSReachabilityProbeApplyConfiguration{}
 	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSReachabilityProbeSpec"):
 		return &applyconfigurationstorageintentv1alpha1.NFSReachabilityProbeSpecApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSTerminalBinding"):
+		return &applyconfigurationstorageintentv1alpha1.NFSTerminalBindingApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSUnmountReceipt"):
+		return &applyconfigurationstorageintentv1alpha1.NFSUnmountReceiptApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSUnmountReceiptSpec"):
+		return &applyconfigurationstorageintentv1alpha1.NFSUnmountReceiptSpecApplyConfiguration{}
 	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSVolumeTypeReference"):
 		return &applyconfigurationstorageintentv1alpha1.NFSVolumeTypeReferenceApplyConfiguration{}
 

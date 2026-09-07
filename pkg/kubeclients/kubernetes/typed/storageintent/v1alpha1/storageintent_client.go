@@ -17,14 +17,20 @@ import (
 
 type StorageIntentV1alpha1Interface interface {
 	RESTClient() rest.Interface
+	NFSDetachIntentsGetter
 	NFSPlacementSnapshotsGetter
 	NFSReachabilityObservationsGetter
 	NFSReachabilityProbesGetter
+	NFSUnmountReceiptsGetter
 }
 
 // StorageIntentV1alpha1Client is used to interact with features provided by the storage.gpustack.ai group.
 type StorageIntentV1alpha1Client struct {
 	restClient rest.Interface
+}
+
+func (c *StorageIntentV1alpha1Client) NFSDetachIntents(namespace string) NFSDetachIntentInterface {
+	return newNFSDetachIntents(c, namespace)
 }
 
 func (c *StorageIntentV1alpha1Client) NFSPlacementSnapshots(namespace string) NFSPlacementSnapshotInterface {
@@ -37,6 +43,10 @@ func (c *StorageIntentV1alpha1Client) NFSReachabilityObservations(namespace stri
 
 func (c *StorageIntentV1alpha1Client) NFSReachabilityProbes() NFSReachabilityProbeInterface {
 	return newNFSReachabilityProbes(c)
+}
+
+func (c *StorageIntentV1alpha1Client) NFSUnmountReceipts(namespace string) NFSUnmountReceiptInterface {
+	return newNFSUnmountReceipts(c, namespace)
 }
 
 // NewForConfig creates a new StorageIntentV1alpha1Client for the given config.

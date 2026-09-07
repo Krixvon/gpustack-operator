@@ -17,6 +17,30 @@ import "k8s.io/apimachinery/pkg/runtime/schema/generated.proto";
 // Package-wide variables from generator "generated".
 option go_package = "gpustack.ai/gpustack/api/storageintent/v1alpha1";
 
+// NFSDetachIntent is a Backend-created, namespaced, immutable request. Only a
+// Backend UID/RV-preconditioned cleanup may remove it after terminalization.
+//
+// +genclient
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+// +k8s:crd-gen:resource:scope="Namespaced"
+// +k8s:crd-gen:preserveUnknownFields
+message NFSDetachIntent {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ObjectMeta metadata = 1;
+
+  // +required
+  // +k8s:validation:preserveUnknownFields
+  optional NFSTerminalBinding spec = 2;
+}
+
+// NFSDetachIntentList is the release-namespace detach-intent collection.
+//
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+message NFSDetachIntentList {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ListMeta metadata = 1;
+
+  repeated NFSDetachIntent items = 2;
+}
+
 // NFSEligibleNode is current, expiring per-node proof, never a policy mutation.
 message NFSEligibleNode {
   // +required
@@ -347,6 +371,99 @@ message NFSReachabilityProbeSpec {
   // +required
   // +k8s:validation:enum=[10]
   optional int32 maxOutstandingIntervals = 9;
+}
+
+// NFSTerminalBinding is the immutable identity and fence tuple shared by a
+// detach intent and its node-authored unmount receipt.
+message NFSTerminalBinding {
+  // +required
+  // +k8s:validation:enum=[1]
+  optional int32 contractVersion = 1;
+
+  // +required
+  // +k8s:validation:minimum=1
+  optional int64 publicationGeneration = 2;
+
+  // +required
+  // +k8s:validation:minLength=1
+  optional string leaseUID = 3;
+
+  // +required
+  // +k8s:validation:minLength=1
+  optional string leaseResourceVersion = 4;
+
+  // +required
+  // +k8s:validation:minimum=1
+  optional int64 fenceEpoch = 5;
+
+  // +required
+  // +k8s:validation:minLength=1
+  optional string holderIdentity = 6;
+
+  // +required
+  // +k8s:validation:minLength=1
+  optional string instancePublicID = 7;
+
+  // +required
+  // +k8s:validation:minLength=1
+  optional string instanceUID = 8;
+
+  // +required
+  // +k8s:validation:minLength=1
+  optional string relationshipPublicID = 9;
+
+  // +required
+  // +k8s:validation:minLength=1
+  optional string pvUID = 10;
+
+  // OwnerPodUIDs is sorted, unique and atomically replaced.
+  // +required
+  // +listType=atomic
+  repeated string ownerPodUIDs = 11;
+
+  // +required
+  // +k8s:validation:minLength=1
+  optional string nodePublicID = 12;
+
+  // +required
+  // +k8s:validation:minLength=1
+  optional string nodeUID = 13;
+}
+
+// NFSUnmountReceipt is node-authored, namespaced and immutable. Missing
+// receipts intentionally have no timeout or forced-success representation;
+// only Backend UID/RV-preconditioned cleanup may remove an existing receipt.
+//
+// +genclient
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+// +k8s:crd-gen:resource:scope="Namespaced"
+// +k8s:crd-gen:preserveUnknownFields
+message NFSUnmountReceipt {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ObjectMeta metadata = 1;
+
+  // +required
+  // +k8s:validation:preserveUnknownFields
+  optional NFSUnmountReceiptSpec spec = 2;
+}
+
+// NFSUnmountReceiptList is the release-namespace unmount-receipt collection.
+//
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+message NFSUnmountReceiptList {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ListMeta metadata = 1;
+
+  repeated NFSUnmountReceipt items = 2;
+}
+
+// NFSUnmountReceiptSpec repeats the exact intent binding and adds the live
+// intent UID observed by the node-local or CSI producer.
+message NFSUnmountReceiptSpec {
+  // +required
+  optional NFSTerminalBinding nFSTerminalBinding = 1;
+
+  // +required
+  // +k8s:validation:minLength=1
+  optional string intentUID = 2;
 }
 
 // NFSVolumeTypeReference points to a cluster-local PVT without copying its secrets.

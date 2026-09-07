@@ -2,6 +2,104 @@
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
+  name: nfsdetachintents.storage.gpustack.ai
+spec:
+  group: storage.gpustack.ai
+  names:
+    kind: NFSDetachIntent
+    listKind: NFSDetachIntentList
+    plural: nfsdetachintents
+    singular: nfsdetachintent
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          NFSDetachIntent is a Backend-created, namespaced, immutable request. Only a
+          Backend UID/RV-preconditioned cleanup may remove it after terminalization.
+        properties:
+          apiVersion:
+            type: string
+          kind:
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              contractVersion:
+                enum:
+                - 1
+                format: int32
+                type: integer
+              fenceEpoch:
+                format: int64
+                minimum: 1
+                type: integer
+              holderIdentity:
+                minLength: 1
+                type: string
+              instancePublicID:
+                minLength: 1
+                type: string
+              instanceUID:
+                minLength: 1
+                type: string
+              leaseResourceVersion:
+                minLength: 1
+                type: string
+              leaseUID:
+                minLength: 1
+                type: string
+              nodePublicID:
+                minLength: 1
+                type: string
+              nodeUID:
+                minLength: 1
+                type: string
+              ownerPodUIDs:
+                description: OwnerPodUIDs is sorted, unique and atomically replaced.
+                items:
+                  type: string
+                nullable: true
+                type: array
+                x-kubernetes-list-type: atomic
+              publicationGeneration:
+                format: int64
+                minimum: 1
+                type: integer
+              pvUID:
+                minLength: 1
+                type: string
+              relationshipPublicID:
+                minLength: 1
+                type: string
+            required:
+            - contractVersion
+            - publicationGeneration
+            - leaseUID
+            - leaseResourceVersion
+            - fenceEpoch
+            - holderIdentity
+            - instancePublicID
+            - instanceUID
+            - relationshipPublicID
+            - pvUID
+            - ownerPodUIDs
+            - nodePublicID
+            - nodeUID
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+        required:
+        - spec
+        type: object
+        x-kubernetes-preserve-unknown-fields: true
+    served: true
+    storage: true
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
   name: nfsplacementsnapshots.storage.gpustack.ai
 spec:
   group: storage.gpustack.ai
@@ -428,5 +526,95 @@ spec:
         required:
         - spec
         type: object
+    served: true
+    storage: true
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: nfsunmountreceipts.storage.gpustack.ai
+spec:
+  group: storage.gpustack.ai
+  names:
+    kind: NFSUnmountReceipt
+    listKind: NFSUnmountReceiptList
+    plural: nfsunmountreceipts
+    singular: nfsunmountreceipt
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          NFSUnmountReceipt is node-authored, namespaced and immutable. Missing
+          receipts intentionally have no timeout or forced-success representation;
+          only Backend UID/RV-preconditioned cleanup may remove an existing receipt.
+        properties:
+          apiVersion:
+            type: string
+          kind:
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              contractVersion:
+                enum:
+                - 1
+                format: int32
+                type: integer
+              fenceEpoch:
+                format: int64
+                minimum: 1
+                type: integer
+              holderIdentity:
+                minLength: 1
+                type: string
+              instancePublicID:
+                minLength: 1
+                type: string
+              instanceUID:
+                minLength: 1
+                type: string
+              intentUID:
+                minLength: 1
+                type: string
+              leaseResourceVersion:
+                minLength: 1
+                type: string
+              leaseUID:
+                minLength: 1
+                type: string
+              nodePublicID:
+                minLength: 1
+                type: string
+              nodeUID:
+                minLength: 1
+                type: string
+              ownerPodUIDs:
+                description: OwnerPodUIDs is sorted, unique and atomically replaced.
+                items:
+                  type: string
+                nullable: true
+                type: array
+                x-kubernetes-list-type: atomic
+              publicationGeneration:
+                format: int64
+                minimum: 1
+                type: integer
+              pvUID:
+                minLength: 1
+                type: string
+              relationshipPublicID:
+                minLength: 1
+                type: string
+            required:
+            - intentUID
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+        required:
+        - spec
+        type: object
+        x-kubernetes-preserve-unknown-fields: true
     served: true
     storage: true

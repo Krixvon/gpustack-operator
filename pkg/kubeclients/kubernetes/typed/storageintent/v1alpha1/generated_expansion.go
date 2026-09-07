@@ -7,8 +7,12 @@
 
 package v1alpha1
 
+type NFSDetachIntentExpansion interface{}
+
 type NFSPlacementSnapshotExpansion interface{}
 
 type NFSReachabilityObservationExpansion interface{}
 
 type NFSReachabilityProbeExpansion interface{}
+
+type NFSUnmountReceiptExpansion interface{}

@@ -27,10 +27,12 @@ func TestGeneratedStorageCRDContract(t *testing.T) {
 		{"NFSReachabilityProbe", apiextv1.ClusterScoped, "contractVersion policyRef clusterPublicID persistentVolumeTypeRef endpointFingerprint targets intervalSeconds timeoutSeconds maxOutstandingIntervals"},
 		{"NFSReachabilityObservation", apiextv1.NamespaceScoped, "contractVersion probeRef policyRef clusterPublicID endpointFingerprint node intervalStartedAt observedAt outcome"},
 		{"NFSPlacementSnapshot", apiextv1.NamespaceScoped, "contractVersion instancePublicID publicationGeneration phase placementRevision relationshipPublicID candidatePlacementRevision candidateDigest podBinding policyRef probeRef endpointFingerprint eligibleNodes"},
+		{"NFSDetachIntent", apiextv1.NamespaceScoped, "contractVersion publicationGeneration leaseUID leaseResourceVersion fenceEpoch holderIdentity instancePublicID instanceUID relationshipPublicID pvUID ownerPodUIDs nodePublicID nodeUID"},
+		{"NFSUnmountReceipt", apiextv1.NamespaceScoped, "contractVersion publicationGeneration leaseUID leaseResourceVersion fenceEpoch holderIdentity instancePublicID instanceUID relationshipPublicID pvUID ownerPodUIDs nodePublicID nodeUID intentUID"},
 	}
 	definitions := GetCustomResourceDefinitions()
 	if len(definitions) != len(cases) {
-		t.Fatalf("got %d CRDs, want exactly three storage carriers", len(definitions))
+		t.Fatalf("got %d CRDs, want exactly five storage carriers", len(definitions))
 	}
 	for _, tc := range cases {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -87,6 +89,10 @@ func TestStorageSchemaRejectsInvalidPrimitiveFields(t *testing.T) {
 		{"snapshot generation", "NFSPlacementSnapshot", `{"publicationGeneration":0}`, "publicationGeneration"},
 		{"snapshot revision", "NFSPlacementSnapshot", `{"placementRevision":-1}`, "placementRevision"},
 		{"empty eligible set", "NFSPlacementSnapshot", `{"eligibleNodes":[]}`, "eligibleNodes"},
+		{"intent contract version", "NFSDetachIntent", `{"contractVersion":2}`, "contractVersion"},
+		{"intent generation", "NFSDetachIntent", `{"publicationGeneration":0}`, "publicationGeneration"},
+		{"receipt fence epoch", "NFSUnmountReceipt", `{"fenceEpoch":0}`, "fenceEpoch"},
+		{"receipt intent UID", "NFSUnmountReceipt", `{"intentUID":""}`, "intentUID"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -165,6 +171,8 @@ func TestCompleteStorageWireBodies(t *testing.T) {
 		{"NFSPlacementSnapshot", `{"contractVersion":1,"instancePublicID":"instance","publicationGeneration":1,"phase":"Pending","placementRevision":0,"relationshipPublicID":"relationship","candidatePlacementRevision":1,"candidateDigest":"digest"}`},
 		{"NFSPlacementSnapshot", `{"contractVersion":1,"instancePublicID":"instance","publicationGeneration":1,"phase":"Active","placementRevision":1,"relationshipPublicID":"relationship","podBinding":{"namespace":"tenant","serviceAccountName":"instance","schedulerName":"default-scheduler","storageBindingDigest":"digest"},"policyRef":{"publicID":"policy","revision":1},"probeRef":{"name":"probe","uid":"probe-uid","generation":1},"endpointFingerprint":"fingerprint","eligibleNodes":[{"publicID":"node","name":"node-name","uid":"node-uid","identityLabelValue":"node","proofObservedAt":"2026-09-06T12:00:00Z","proofExpiresAt":"2026-09-06T12:05:00Z"}]}`},
 		{"NFSPlacementSnapshot", `{"contractVersion":1,"instancePublicID":"instance","publicationGeneration":2,"phase":"Terminal","placementRevision":1,"relationshipPublicID":"relationship"}`},
+		{"NFSDetachIntent", `{"contractVersion":1,"publicationGeneration":2,"leaseUID":"lease-uid","leaseResourceVersion":"10","fenceEpoch":7,"holderIdentity":"backend-publisher/instance","instancePublicID":"instance","instanceUID":"instance-uid","relationshipPublicID":"relationship","pvUID":"pv-uid","ownerPodUIDs":[],"nodePublicID":"node","nodeUID":"node-uid"}`},
+		{"NFSUnmountReceipt", `{"contractVersion":1,"publicationGeneration":2,"leaseUID":"lease-uid","leaseResourceVersion":"10","fenceEpoch":7,"holderIdentity":"backend-publisher/instance","instancePublicID":"instance","instanceUID":"instance-uid","relationshipPublicID":"relationship","pvUID":"pv-uid","ownerPodUIDs":[],"nodePublicID":"node","nodeUID":"node-uid","intentUID":"intent-uid"}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -202,6 +210,12 @@ func TestStorageSchemeAndDeepCopy(t *testing.T) {
 	cloned.Spec.Targets[0].NodePublicID = "changed"
 	if probe.Spec.Targets[0].NodePublicID != "original" {
 		t.Fatal("DeepCopy shares target slice")
+	}
+	intent := &NFSDetachIntent{Spec: NFSTerminalBinding{OwnerPodUIDs: []string{"original"}}}
+	intentClone := intent.DeepCopy()
+	intentClone.Spec.OwnerPodUIDs[0] = "changed"
+	if intent.Spec.OwnerPodUIDs[0] != "original" {
+		t.Fatal("terminal DeepCopy shares owner Pod UID slice")
 	}
 }
 

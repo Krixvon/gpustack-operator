@@ -20,6 +20,8 @@ import (
 
 func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenAPIDefinition {
 	return map[string]common.OpenAPIDefinition{
+		v1alpha1.NFSDetachIntent{}.OpenAPIModelName():                schema_gpustack_api_storageintent_v1alpha1_NFSDetachIntent(ref),
+		v1alpha1.NFSDetachIntentList{}.OpenAPIModelName():            schema_gpustack_api_storageintent_v1alpha1_NFSDetachIntentList(ref),
 		v1alpha1.NFSEligibleNode{}.OpenAPIModelName():                schema_gpustack_api_storageintent_v1alpha1_NFSEligibleNode(ref),
 		v1alpha1.NFSObservedNode{}.OpenAPIModelName():                schema_gpustack_api_storageintent_v1alpha1_NFSObservedNode(ref),
 		v1alpha1.NFSPlacementSnapshot{}.OpenAPIModelName():           schema_gpustack_api_storageintent_v1alpha1_NFSPlacementSnapshot(ref),
@@ -35,6 +37,10 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		v1alpha1.NFSReachabilityProbe{}.OpenAPIModelName():           schema_gpustack_api_storageintent_v1alpha1_NFSReachabilityProbe(ref),
 		v1alpha1.NFSReachabilityProbeList{}.OpenAPIModelName():       schema_gpustack_api_storageintent_v1alpha1_NFSReachabilityProbeList(ref),
 		v1alpha1.NFSReachabilityProbeSpec{}.OpenAPIModelName():       schema_gpustack_api_storageintent_v1alpha1_NFSReachabilityProbeSpec(ref),
+		v1alpha1.NFSTerminalBinding{}.OpenAPIModelName():             schema_gpustack_api_storageintent_v1alpha1_NFSTerminalBinding(ref),
+		v1alpha1.NFSUnmountReceipt{}.OpenAPIModelName():              schema_gpustack_api_storageintent_v1alpha1_NFSUnmountReceipt(ref),
+		v1alpha1.NFSUnmountReceiptList{}.OpenAPIModelName():          schema_gpustack_api_storageintent_v1alpha1_NFSUnmountReceiptList(ref),
+		v1alpha1.NFSUnmountReceiptSpec{}.OpenAPIModelName():          schema_gpustack_api_storageintent_v1alpha1_NFSUnmountReceiptSpec(ref),
 		v1alpha1.NFSVolumeTypeReference{}.OpenAPIModelName():         schema_gpustack_api_storageintent_v1alpha1_NFSVolumeTypeReference(ref),
 		v1.AWSElasticBlockStoreVolumeSource{}.OpenAPIModelName():     schema_k8sio_api_core_v1_AWSElasticBlockStoreVolumeSource(ref),
 		v1.Affinity{}.OpenAPIModelName():                             schema_k8sio_api_core_v1_Affinity(ref),
@@ -328,6 +334,97 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		runtime.Unknown{}.OpenAPIModelName():                         schema_k8sio_apimachinery_pkg_runtime_Unknown(ref),
 		intstr.IntOrString{}.OpenAPIModelName():                      schema_apimachinery_pkg_util_intstr_IntOrString(ref),
 		version.Info{}.OpenAPIModelName():                            schema_k8sio_apimachinery_pkg_version_Info(ref),
+	}
+}
+
+func schema_gpustack_api_storageintent_v1alpha1_NFSDetachIntent(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "NFSDetachIntent is a Backend-created, namespaced, immutable request. Only a Backend UID/RV-preconditioned cleanup may remove it after terminalization.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(metav1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"spec": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1alpha1.NFSTerminalBinding{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"spec"},
+			},
+		},
+		Dependencies: []string{
+			v1alpha1.NFSTerminalBinding{}.OpenAPIModelName(), metav1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_gpustack_api_storageintent_v1alpha1_NFSDetachIntentList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "NFSDetachIntentList is the release-namespace detach-intent collection.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(metav1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Default: map[string]interface{}{},
+										Ref:     ref(v1alpha1.NFSDetachIntent{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"items"},
+			},
+		},
+		Dependencies: []string{
+			v1alpha1.NFSDetachIntent{}.OpenAPIModelName(), metav1.ListMeta{}.OpenAPIModelName()},
 	}
 }
 
@@ -1156,6 +1253,363 @@ func schema_gpustack_api_storageintent_v1alpha1_NFSReachabilityProbeSpec(ref com
 		},
 		Dependencies: []string{
 			v1alpha1.NFSPolicyReference{}.OpenAPIModelName(), v1alpha1.NFSProbeTarget{}.OpenAPIModelName(), v1alpha1.NFSVolumeTypeReference{}.OpenAPIModelName()},
+	}
+}
+
+func schema_gpustack_api_storageintent_v1alpha1_NFSTerminalBinding(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "NFSTerminalBinding is the immutable identity and fence tuple shared by a detach intent and its node-authored unmount receipt.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"contractVersion": {
+						SchemaProps: spec.SchemaProps{
+							Default: 0,
+							Type:    []string{"integer"},
+							Format:  "int32",
+						},
+					},
+					"publicationGeneration": {
+						SchemaProps: spec.SchemaProps{
+							Default: 0,
+							Minimum: ptr.To[float64](1),
+							Type:    []string{"integer"},
+							Format:  "int64",
+						},
+					},
+					"leaseUID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"leaseResourceVersion": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"fenceEpoch": {
+						SchemaProps: spec.SchemaProps{
+							Default: 0,
+							Minimum: ptr.To[float64](1),
+							Type:    []string{"integer"},
+							Format:  "int64",
+						},
+					},
+					"holderIdentity": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"instancePublicID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"instanceUID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"relationshipPublicID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"pvUID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"ownerPodUIDs": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "OwnerPodUIDs is sorted, unique and atomically replaced.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Default: "",
+										Type:    []string{"string"},
+										Format:  "",
+									},
+								},
+							},
+						},
+					},
+					"nodePublicID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"nodeUID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+				},
+				Required: []string{"contractVersion", "publicationGeneration", "leaseUID", "leaseResourceVersion", "fenceEpoch", "holderIdentity", "instancePublicID", "instanceUID", "relationshipPublicID", "pvUID", "ownerPodUIDs", "nodePublicID", "nodeUID"},
+			},
+		},
+	}
+}
+
+func schema_gpustack_api_storageintent_v1alpha1_NFSUnmountReceipt(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "NFSUnmountReceipt is node-authored, namespaced and immutable. Missing receipts intentionally have no timeout or forced-success representation; only Backend UID/RV-preconditioned cleanup may remove an existing receipt.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(metav1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"spec": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1alpha1.NFSUnmountReceiptSpec{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"spec"},
+			},
+		},
+		Dependencies: []string{
+			v1alpha1.NFSUnmountReceiptSpec{}.OpenAPIModelName(), metav1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_gpustack_api_storageintent_v1alpha1_NFSUnmountReceiptList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "NFSUnmountReceiptList is the release-namespace unmount-receipt collection.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(metav1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Default: map[string]interface{}{},
+										Ref:     ref(v1alpha1.NFSUnmountReceipt{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"items"},
+			},
+		},
+		Dependencies: []string{
+			v1alpha1.NFSUnmountReceipt{}.OpenAPIModelName(), metav1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_gpustack_api_storageintent_v1alpha1_NFSUnmountReceiptSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "NFSUnmountReceiptSpec repeats the exact intent binding and adds the live intent UID observed by the node-local or CSI producer.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"contractVersion": {
+						SchemaProps: spec.SchemaProps{
+							Default: 0,
+							Type:    []string{"integer"},
+							Format:  "int32",
+						},
+					},
+					"publicationGeneration": {
+						SchemaProps: spec.SchemaProps{
+							Default: 0,
+							Minimum: ptr.To[float64](1),
+							Type:    []string{"integer"},
+							Format:  "int64",
+						},
+					},
+					"leaseUID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"leaseResourceVersion": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"fenceEpoch": {
+						SchemaProps: spec.SchemaProps{
+							Default: 0,
+							Minimum: ptr.To[float64](1),
+							Type:    []string{"integer"},
+							Format:  "int64",
+						},
+					},
+					"holderIdentity": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"instancePublicID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"instanceUID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"relationshipPublicID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"pvUID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"ownerPodUIDs": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "OwnerPodUIDs is sorted, unique and atomically replaced.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Default: "",
+										Type:    []string{"string"},
+										Format:  "",
+									},
+								},
+							},
+						},
+					},
+					"nodePublicID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"nodeUID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+					"intentUID": {
+						SchemaProps: spec.SchemaProps{
+							Default:   "",
+							MinLength: ptr.To[int64](1),
+							Type:      []string{"string"},
+							Format:    "",
+						},
+					},
+				},
+				Required: []string{"contractVersion", "publicationGeneration", "leaseUID", "leaseResourceVersion", "fenceEpoch", "holderIdentity", "instancePublicID", "instanceUID", "relationshipPublicID", "pvUID", "ownerPodUIDs", "nodePublicID", "nodeUID", "intentUID"},
+			},
+		},
 	}
 }
 

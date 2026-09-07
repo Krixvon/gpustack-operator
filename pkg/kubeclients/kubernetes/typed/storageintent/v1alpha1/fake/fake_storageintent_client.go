@@ -17,6 +17,10 @@ type FakeStorageIntentV1alpha1 struct {
 	*testing.Fake
 }
 
+func (c *FakeStorageIntentV1alpha1) NFSDetachIntents(namespace string) v1alpha1.NFSDetachIntentInterface {
+	return newFakeNFSDetachIntents(c, namespace)
+}
+
 func (c *FakeStorageIntentV1alpha1) NFSPlacementSnapshots(namespace string) v1alpha1.NFSPlacementSnapshotInterface {
 	return newFakeNFSPlacementSnapshots(c, namespace)
 }
@@ -27,6 +31,10 @@ func (c *FakeStorageIntentV1alpha1) NFSReachabilityObservations(namespace string
 
 func (c *FakeStorageIntentV1alpha1) NFSReachabilityProbes() v1alpha1.NFSReachabilityProbeInterface {
 	return newFakeNFSReachabilityProbes(c)
+}
+
+func (c *FakeStorageIntentV1alpha1) NFSUnmountReceipts(namespace string) v1alpha1.NFSUnmountReceiptInterface {
+	return newFakeNFSUnmountReceipts(c, namespace)
 }
 
 // RESTClient returns a RESTClient that is used to communicate

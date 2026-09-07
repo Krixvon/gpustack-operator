@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
 	admissionv1 "k8s.io/api/admission/v1"
+	admreg "k8s.io/api/admissionregistration/v1"
 	auth "k8s.io/api/authentication/v1"
 	coordination "k8s.io/api/coordination/v1"
 	core "k8s.io/api/core/v1"
@@ -325,15 +327,65 @@ func TestOnlyBackendMayDeleteWithExactUIDRVPreconditions(t *testing.T) {
 	}
 }
 
-func TestConfigurationCannotAssignRuntimeOperatorAsReceiptProducer(t *testing.T) {
+func TestConfigurationRequiresDistinctRuntimeIdentities(t *testing.T) {
+	tests := []struct {
+		name    string
+		backend ServiceAccount
+		receipt ServiceAccount
+	}{
+		{
+			name:    "operator cannot produce receipt",
+			backend: ServiceAccount{Namespace: "backend", Name: "publisher"},
+			receipt: ServiceAccount{Namespace: "release", Name: "operator"},
+		},
+		{
+			name:    "operator cannot publish Backend intent",
+			backend: ServiceAccount{Namespace: "release", Name: "operator"},
+			receipt: ServiceAccount{Namespace: "release", Name: "unmounter"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			config := Config{
+				Enabled: true, ReleaseNamespace: "release",
+				BackendServiceAccount:  test.backend,
+				ReceiptServiceAccount:  test.receipt,
+				OperatorServiceAccount: ServiceAccount{Namespace: "release", Name: "operator"},
+			}
+			if _, err := NewHandler(config, Dependencies{}); err == nil {
+				t.Fatal("overlapping runtime identities accepted")
+			}
+		})
+	}
+}
+
+func TestConfigurationRegistersAllTerminalOperationsFailClosed(t *testing.T) {
 	config := Config{
 		Enabled: true, ReleaseNamespace: "release",
 		BackendServiceAccount:  ServiceAccount{Namespace: "backend", Name: "publisher"},
-		ReceiptServiceAccount:  ServiceAccount{Namespace: "release", Name: "operator"},
+		ReceiptServiceAccount:  ServiceAccount{Namespace: "release", Name: "unmounter"},
 		OperatorServiceAccount: ServiceAccount{Namespace: "release", Name: "operator"},
 	}
-	if _, err := NewHandler(config, Dependencies{}); err == nil {
-		t.Fatal("runtime operator accepted as receipt producer")
+	path := WebhookPath
+	registration, err := Configuration(config, admreg.WebhookClientConfig{
+		Service:  &admreg.ServiceReference{Namespace: "release", Name: "operator", Path: &path},
+		CABundle: []byte("ca"),
+	})
+	if err != nil || registration == nil || len(registration.Webhooks) != 1 {
+		t.Fatal("terminal admission registration unavailable", err)
+	}
+	webhook := registration.Webhooks[0]
+	if webhook.FailurePolicy == nil || *webhook.FailurePolicy != admreg.Fail ||
+		webhook.MatchPolicy == nil || *webhook.MatchPolicy != admreg.Exact || len(webhook.Rules) != 1 {
+		t.Fatal("terminal admission is not fail-closed and exact")
+	}
+	if got, want := webhook.Rules[0].Operations, []admreg.OperationType{admreg.OperationAll}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("operations %v, want %v", got, want)
+	}
+	if got, want := webhook.Rules[0].Rule.Resources, []string{
+		"nfsdetachintents", "nfsdetachintents/*", "nfsunmountreceipts", "nfsunmountreceipts/*",
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("resources %v, want %v", got, want)
 	}
 }
 
