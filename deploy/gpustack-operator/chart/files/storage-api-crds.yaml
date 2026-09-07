@@ -609,6 +609,19 @@ spec:
                 minLength: 1
                 type: string
             required:
+            - contractVersion
+            - publicationGeneration
+            - leaseUID
+            - leaseResourceVersion
+            - fenceEpoch
+            - holderIdentity
+            - instancePublicID
+            - instanceUID
+            - relationshipPublicID
+            - pvUID
+            - ownerPodUIDs
+            - nodePublicID
+            - nodeUID
             - intentUID
             type: object
             x-kubernetes-preserve-unknown-fields: true

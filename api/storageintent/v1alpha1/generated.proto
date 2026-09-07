@@ -459,6 +459,7 @@ message NFSUnmountReceiptList {
 // intent UID observed by the node-local or CSI producer.
 message NFSUnmountReceiptSpec {
   // +required
+  // +k8s:validation:inlineRequired=true
   optional NFSTerminalBinding nFSTerminalBinding = 1;
 
   // +required

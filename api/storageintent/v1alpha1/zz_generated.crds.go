@@ -804,6 +804,19 @@ func crd_gpustack_api_storageintent_v1alpha1_NFSUnmountReceipt() *v1.CustomResou
 								"spec": {
 									Type: "object",
 									Required: []string{
+										"contractVersion",
+										"publicationGeneration",
+										"leaseUID",
+										"leaseResourceVersion",
+										"fenceEpoch",
+										"holderIdentity",
+										"instancePublicID",
+										"instanceUID",
+										"relationshipPublicID",
+										"pvUID",
+										"ownerPodUIDs",
+										"nodePublicID",
+										"nodeUID",
 										"intentUID",
 									},
 									Properties: map[string]v1.JSONSchemaProps{

@@ -490,6 +490,15 @@ func schemeType(logger klog.Logger, visited map[*types.Type]struct{}, t *types.T
 					for k := range subProps.Properties {
 						props.Properties[k] = subProps.Properties[k]
 					}
+					mm := map[string][]string{}
+					collectMarkers(mem.CommentLines, mm)
+					for _, val := range mm["validation"] {
+						for mk := range utils.ParseMarker(val) {
+							if mk == "inlineRequired" {
+								props.Required = append(props.Required, subProps.Required...)
+							}
+						}
+					}
 					continue
 				}
 
@@ -517,6 +526,7 @@ func schemeType(logger klog.Logger, visited map[*types.Type]struct{}, t *types.T
 				// +k8s:validation:format=
 				// +k8s:validation:pattern=
 				// +k8s:validation:preserveUnknownFields
+				// +k8s:validation:inlineRequired=true
 				// +k8s:validation:embeddedResource
 				// +k8s:validation:cel[?]:rule=
 				// +k8s:validation:cel[?]:rule>

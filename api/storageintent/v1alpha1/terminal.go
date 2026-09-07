@@ -75,6 +75,7 @@ type NFSDetachIntentList struct {
 // intent UID observed by the node-local or CSI producer.
 type NFSUnmountReceiptSpec struct {
 	// +required
+	// +k8s:validation:inlineRequired=true
 	NFSTerminalBinding `json:",inline" protobuf:"bytes,1,opt,name=nFSTerminalBinding"`
 	// +required
 	// +k8s:validation:minLength=1

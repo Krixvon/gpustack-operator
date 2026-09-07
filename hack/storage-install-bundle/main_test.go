@@ -33,7 +33,7 @@ func TestGeneratedBundleContainsExactStorageCRDs(t *testing.T) {
 		t.Fatal("committed storage API CRDs are not generator-exact")
 	}
 	digest := sha256.Sum256(data)
-	if got, want := hex.EncodeToString(digest[:]), "689f8df0d88687b3adbfa8ba3b8eb8abe055870e162288a9e862c477b7be1b13"; got != want {
+	if got, want := hex.EncodeToString(digest[:]), "8df5ada78ed673b7d8f3b51f94b5fc09a2bcac515e794d95ebc29e86c01ee30f"; got != want {
 		t.Fatalf("canonical storage API digest %s, want %s", got, want)
 	}
 	parts := strings.Split(string(data), "---\n")

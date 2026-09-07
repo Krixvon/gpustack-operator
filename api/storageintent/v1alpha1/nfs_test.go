@@ -56,6 +56,13 @@ func TestGeneratedStorageCRDContract(t *testing.T) {
 			if !reflect.DeepEqual(actual, want) {
 				t.Fatalf("wire fields got %v, want %v", actual, want)
 			}
+			if tc.kind == "NFSUnmountReceipt" {
+				required := slices.Clone(crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"].Required)
+				slices.Sort(required)
+				if !reflect.DeepEqual(required, want) {
+					t.Fatalf("required wire fields got %v, want every receipt field %v", required, want)
+				}
+			}
 			internal := new(apiext.CustomResourceDefinition)
 			apiextv1.SetDefaults_CustomResourceDefinition(crd)
 			if err := apiextv1.Convert_v1_CustomResourceDefinition_To_apiextensions_CustomResourceDefinition(crd, internal, nil); err != nil {
