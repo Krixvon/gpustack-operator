@@ -9,6 +9,20 @@
 # release exclusively owns them (e.g. CI / e2e).
 cleanupOnUninstall: false
 
+# -- Externally installed storage API contract. This is deliberately dark by
+# default. Enabling it requires an explicit admission-runtime attestation and
+# CA bundle; the operator Pod never receives an install credential from here.
+storageAPI:
+  enabled: false
+  admissionRuntimeReady: false
+  # -- Namespace that owns Observation, PlacementSnapshot, and their quota.
+  # Empty uses the chart's resolved namespace.
+  releaseNamespace: ""
+  # -- PEM CA that authenticates the existing worker HTTPS Service.
+  caBundlePEM: ""
+  # -- Current operator leader-election Lease protected by admission.
+  leaderLeaseName: worker.gpustack.ai
+
 # -- Global values shared across the chart and its subcharts.
 global:
   # -- Image registry override applied to the operator image (e.g. "docker.io").

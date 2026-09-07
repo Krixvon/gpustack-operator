@@ -7,6 +7,40 @@
       "title": "cleanupOnUninstall",
       "type": "boolean"
     },
+    "storageAPI": {
+      "description": "Externally installed, default-dark storage API contract.",
+      "properties": {
+        "admissionRuntimeReady": {
+          "default": false,
+          "type": "boolean"
+        },
+        "caBundlePEM": {
+          "default": "",
+          "type": "string"
+        },
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "leaderLeaseName": {
+          "default": "worker.gpustack.ai",
+          "minLength": 1,
+          "type": "string"
+        },
+        "releaseNamespace": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "admissionRuntimeReady",
+        "releaseNamespace",
+        "caBundlePEM",
+        "leaderLeaseName"
+      ],
+      "type": "object"
+    },
     "commonAnnotations": {
       "description": "Extra annotations added to every resource.",
       "required": [],
