@@ -2,6 +2,7 @@ package terminalproducer
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,10 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
-	storage "gpustack.ai/gpustack/api/storageintent/v1alpha1"
+	"gpustack.ai/gpustack/pkg/storageintent/terminalprep"
 )
 
 // CommandRunner exists so tests exercise the same durable host algorithm.
@@ -32,9 +34,11 @@ func (NSenterUmount) Run(ctx context.Context, target string) error {
 }
 
 type journal struct {
+	Anchor                string   `json:"anchor"`
 	IntentUID             string   `json:"intentUID"`
 	IntentResourceVersion string   `json:"intentResourceVersion"`
 	BindingDigest         string   `json:"bindingDigest"`
+	MountsDigest          string   `json:"mountsDigest"`
 	PersistentVolumeName  string   `json:"persistentVolumeName"`
 	Targets               []string `json:"targets"`
 	Complete              bool     `json:"complete"`
@@ -59,51 +63,84 @@ func NewHost(kubeletRoot, journalDir string) (*Host, error) {
 	return &Host{KubeletRoot: kubeletRoot, MountInfoPath: "/proc/1/mountinfo", JournalDir: journalDir, Runner: NSenterUmount{}}, nil
 }
 
-func (h *Host) Ensure(ctx context.Context, attempt Attempt) error {
+func (h *Host) Prepare(ctx context.Context, attempt Attempt) (Preparation, error) {
 	if h == nil || h.Runner == nil || ctx.Err() != nil || !safeSegment(attempt.IntentUID) ||
 		!safeSegment(attempt.PersistentVolumeName) || len(attempt.Binding.OwnerPodUIDs) == 0 ||
 		!sameOwnerUIDs(attempt.Binding.OwnerPodUIDs) {
-		return errUnavailable
+		return Preparation{}, errUnavailable
 	}
-	digest, err := bindingDigest(attempt)
+	anchor, err := terminalprep.Anchor(attempt.Binding)
 	if err != nil {
-		return errUnavailable
+		return Preparation{}, errUnavailable
 	}
-	prior, found, err := h.readJournal(attempt.IntentUID)
+	bindingDigest, err := terminalprep.BindingDigest(attempt.Binding)
 	if err != nil {
-		return errUnavailable
+		return Preparation{}, errUnavailable
 	}
-	if found && (prior.IntentUID != attempt.IntentUID || prior.IntentResourceVersion != attempt.IntentResourceVersion ||
-		prior.BindingDigest != digest || prior.PersistentVolumeName != attempt.PersistentVolumeName) {
-		return errUnavailable
+	prior, found, err := h.readJournal(anchor)
+	if err != nil || (found && (prior.Anchor != anchor || prior.PersistentVolumeName != attempt.PersistentVolumeName ||
+		!h.validTargets(attempt, prior.Targets))) {
+		return Preparation{}, errUnavailable
 	}
-	mounts, err := readMounts(h.MountInfoPath)
-	if err != nil {
-		return errUnavailable
-	}
-	targets := h.targets(attempt, mounts)
 	if !found {
-		// A zero-Pod inventory or an already absent kubelet mount is not proof.
-		if len(targets) == 0 {
-			return errUnavailable
+		mounts, readErr := readMounts(h.MountInfoPath)
+		if readErr != nil {
+			return Preparation{}, errUnavailable
+		}
+		targets := h.targets(attempt, mounts)
+		mountsDigest, digestErr := terminalprep.MountsDigest(targets)
+		if digestErr != nil {
+			return Preparation{}, errUnavailable
 		}
 		prior = journal{
+			Anchor:    anchor,
 			IntentUID: attempt.IntentUID, IntentResourceVersion: attempt.IntentResourceVersion,
-			BindingDigest: digest, PersistentVolumeName: attempt.PersistentVolumeName, Targets: targets,
+			BindingDigest: bindingDigest, MountsDigest: mountsDigest,
+			PersistentVolumeName: attempt.PersistentVolumeName, Targets: targets,
 		}
 		if err = h.writeJournal(prior); err != nil {
-			return errUnavailable
+			return Preparation{}, errUnavailable
 		}
 	} else {
-		targets = prior.Targets
-		if len(targets) == 0 {
-			return errUnavailable
+		mountsDigest, digestErr := terminalprep.MountsDigest(prior.Targets)
+		if digestErr != nil || mountsDigest != prior.MountsDigest {
+			return Preparation{}, errUnavailable
+		}
+		next := prior
+		next.IntentUID, next.IntentResourceVersion, next.BindingDigest = attempt.IntentUID, attempt.IntentResourceVersion, bindingDigest
+		if !reflect.DeepEqual(next, prior) {
+			if err = h.writeJournal(next); err != nil {
+				return Preparation{}, errUnavailable
+			}
+			prior = next
 		}
 	}
-	if prior.Complete {
-		return h.assertAbsent(targets)
+	return Preparation{Anchor: anchor, BindingDigest: bindingDigest, MountsDigest: prior.MountsDigest}, nil
+}
+
+func (h *Host) Unmount(ctx context.Context, attempt Attempt) error {
+	anchor, err := terminalprep.Anchor(attempt.Binding)
+	if h == nil || h.Runner == nil || ctx.Err() != nil || err != nil {
+		return errUnavailable
 	}
-	for _, target := range targets {
+	bindingDigest, err := terminalprep.BindingDigest(attempt.Binding)
+	if err != nil {
+		return errUnavailable
+	}
+	prior, found, err := h.readJournal(anchor)
+	if err != nil || !found || prior.Anchor != anchor || prior.IntentUID != attempt.IntentUID ||
+		prior.IntentResourceVersion != attempt.IntentResourceVersion || prior.BindingDigest != bindingDigest ||
+		prior.PersistentVolumeName != attempt.PersistentVolumeName || !h.validTargets(attempt, prior.Targets) {
+		return errUnavailable
+	}
+	mountsDigest, err := terminalprep.MountsDigest(prior.Targets)
+	if err != nil || mountsDigest != prior.MountsDigest {
+		return errUnavailable
+	}
+	if prior.Complete {
+		return h.assertAbsent(prior.Targets)
+	}
+	for _, target := range prior.Targets {
 		mounted, nfs, err := mountState(h.MountInfoPath, target)
 		if err != nil {
 			return errUnavailable
@@ -121,7 +158,7 @@ func (h *Host) Ensure(ctx context.Context, attempt Attempt) error {
 			}
 		}
 	}
-	if err = h.assertAbsent(targets); err != nil {
+	if err = h.assertAbsent(prior.Targets); err != nil {
 		return err
 	}
 	prior.Complete = true
@@ -131,11 +168,11 @@ func (h *Host) Ensure(ctx context.Context, attempt Attempt) error {
 	return nil
 }
 
-func (h *Host) Forget(intentUID string) error {
-	if h == nil || !safeSegment(intentUID) {
+func (h *Host) Forget(anchor string) error {
+	if h == nil || !safeSegment(anchor) {
 		return errUnavailable
 	}
-	err := os.Remove(h.journalPath(intentUID))
+	err := os.Remove(h.journalPath(anchor))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -143,6 +180,98 @@ func (h *Host) Forget(intentUID string) error {
 		return errUnavailable
 	}
 	return syncDir(h.JournalDir)
+}
+
+// JournalAnchors returns only fully validated durable journals. The directory
+// is an integrity boundary: an ambiguous entry prevents all garbage collection.
+func (h *Host) JournalAnchors() ([]string, error) {
+	if h == nil || !filepath.IsAbs(h.JournalDir) || filepath.Clean(h.JournalDir) != h.JournalDir || h.JournalDir == "/" {
+		return nil, errUnavailable
+	}
+	entries, err := os.ReadDir(h.JournalDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}, nil
+	}
+	if err != nil {
+		return nil, errUnavailable
+	}
+	anchors := make([]string, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		// A crash before rename may leave a non-durable temporary file. It has
+		// never represented an admitted journal and is not a GC candidate.
+		if strings.HasPrefix(entry.Name(), ".terminal-") && strings.HasSuffix(entry.Name(), ".tmp") {
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil || !info.Mode().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
+			return nil, errUnavailable
+		}
+		raw, readErr := os.ReadFile(filepath.Join(h.JournalDir, entry.Name()))
+		var value journal
+		if readErr != nil || json.Unmarshal(raw, &value) != nil {
+			return nil, errUnavailable
+		}
+		canonical, marshalErr := json.Marshal(value)
+		if marshalErr != nil || !bytes.Equal(raw, canonical) || !h.validJournal(value) ||
+			filepath.Base(h.journalPath(value.Anchor)) != entry.Name() || seen[value.Anchor] {
+			return nil, errUnavailable
+		}
+		seen[value.Anchor] = true
+		anchors = append(anchors, value.Anchor)
+	}
+	sort.Strings(anchors)
+	return anchors, nil
+}
+
+func (h *Host) validJournal(value journal) bool {
+	if !validJournalDigest(value.Anchor) || !validJournalDigest(value.BindingDigest) ||
+		!validJournalDigest(value.MountsDigest) || !safeSegment(value.IntentUID) ||
+		value.IntentResourceVersion == "" || strings.ContainsAny(value.IntentResourceVersion, "\r\n") ||
+		!safeSegment(value.PersistentVolumeName) || len(value.Targets) == 0 || !sort.StringsAreSorted(value.Targets) {
+		return false
+	}
+	for i, target := range value.Targets {
+		if !filepath.IsAbs(target) || filepath.Clean(target) != target || (i > 0 && value.Targets[i-1] >= target) {
+			return false
+		}
+	}
+	digest, err := terminalprep.MountsDigest(value.Targets)
+	return err == nil && digest == value.MountsDigest
+}
+
+func validJournalDigest(value string) bool {
+	if len(value) != sha256.Size*2 || strings.ToLower(value) != value {
+		return false
+	}
+	raw, err := hex.DecodeString(value)
+	if err != nil {
+		return false
+	}
+	for _, value := range raw {
+		if value != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Host) validTargets(attempt Attempt, targets []string) bool {
+	if len(targets) == 0 || !sort.StringsAreSorted(targets) {
+		return false
+	}
+	allowed := make(map[string]bool, len(attempt.Binding.OwnerPodUIDs))
+	for _, uid := range attempt.Binding.OwnerPodUIDs {
+		allowed[filepath.Join(h.KubeletRoot, "pods", uid, "volumes/kubernetes.io~csi", attempt.PersistentVolumeName, "mount")] = true
+	}
+	previous := ""
+	for _, target := range targets {
+		if !allowed[target] || target <= previous {
+			return false
+		}
+		previous = target
+	}
+	return true
 }
 
 func (h *Host) targets(attempt Attempt, mounts map[string]string) []string {
@@ -172,8 +301,8 @@ func (h *Host) assertAbsent(targets []string) error {
 	return nil
 }
 
-func (h *Host) journalPath(uid string) string {
-	sum := sha256.Sum256([]byte(uid))
+func (h *Host) journalPath(anchor string) string {
+	sum := sha256.Sum256([]byte(anchor))
 	return filepath.Join(h.JournalDir, hex.EncodeToString(sum[:])+".json")
 }
 
@@ -215,7 +344,7 @@ func (h *Host) writeJournal(value journal) error {
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(name, h.journalPath(value.IntentUID)); err != nil {
+	if err = os.Rename(name, h.journalPath(value.Anchor)); err != nil {
 		return err
 	}
 	return syncDir(h.JournalDir)
@@ -229,21 +358,6 @@ func syncDir(path string) error {
 	defer dir.Close()
 	return dir.Sync()
 }
-
-func bindingDigest(attempt Attempt) (string, error) {
-	raw, err := json.Marshal(struct {
-		UID  string         `json:"uid"`
-		RV   string         `json:"rv"`
-		Spec storageBinding `json:"spec"`
-	}{attempt.IntentUID, attempt.IntentResourceVersion, storageBinding(attempt.Binding)})
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
-}
-
-type storageBinding storage.NFSTerminalBinding
 
 func safeSegment(value string) bool {
 	if value == "" || value == "." || value == ".." {

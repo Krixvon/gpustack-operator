@@ -1,6 +1,8 @@
 package terminaladmission
 
 import (
+	"fmt"
+
 	admreg "k8s.io/api/admissionregistration/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -42,6 +44,26 @@ func Configuration(config Config, client admreg.WebhookClientConfig) (*admreg.Va
 					Resources: []string{intentResource, intentResource + "/*", receiptResource, receiptResource + "/*"},
 					Scope:     ptr.To(admreg.NamespacedScope),
 				},
+			}},
+			FailurePolicy: ptr.To(admreg.Fail), MatchPolicy: ptr.To(admreg.Exact), SideEffects: ptr.To(admreg.SideEffectClassNone),
+			TimeoutSeconds: ptr.To(int32(5)), AdmissionReviewVersions: []string{"v1"},
+		}, {
+			Name: "nfs-terminal-preparation.storage.gpustack.ai", ClientConfig: *client.DeepCopy(),
+			Rules: []admreg.RuleWithOperations{{Operations: []admreg.OperationType{admreg.OperationAll}, Rule: admreg.Rule{
+				APIGroups: []string{"coordination.k8s.io"}, APIVersions: []string{"v1"},
+				Resources: []string{"leases", "leases/*"}, Scope: ptr.To(admreg.NamespacedScope),
+			}}},
+			MatchConditions: []admreg.MatchCondition{{
+				Name: "terminal-preparation-annotation",
+				Expression: fmt.Sprintf(
+					"request.namespace == '%s' && (request.userInfo.username == '%s' || "+
+						"(request.operation != 'DELETE' && (object.metadata.name.startsWith('detach-') || "+
+						"(has(object.metadata.annotations) && 'storage.gpustack.ai/terminal-anchor' in object.metadata.annotations))) || "+
+						"(request.operation != 'CREATE' && (oldObject.metadata.name.startsWith('detach-') || "+
+						"(has(oldObject.metadata.annotations) && 'storage.gpustack.ai/terminal-anchor' in oldObject.metadata.annotations))))",
+					config.ReleaseNamespace,
+					config.ReceiptServiceAccount.username(),
+				),
 			}},
 			FailurePolicy: ptr.To(admreg.Fail), MatchPolicy: ptr.To(admreg.Exact), SideEffects: ptr.To(admreg.SideEffectClassNone),
 			TimeoutSeconds: ptr.To(int32(5)), AdmissionReviewVersions: []string{"v1"},

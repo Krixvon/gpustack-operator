@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	kubefake "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/fake"
 	"gpustack.ai/gpustack/pkg/storageintent/placementadmission"
 	"gpustack.ai/gpustack/pkg/storageintent/placementname"
+	"gpustack.ai/gpustack/pkg/storageintent/terminalprep"
 )
 
 type backendFixture struct {
@@ -248,7 +250,7 @@ func TestHandleCurrentIntentAndNodeBoundReceipt(t *testing.T) {
 	}
 }
 
-func TestPreStopIntentRequiresExactPendingBackendFenceAndReadyOwners(t *testing.T) {
+func TestPreStopIntentRequiresExactPendingBackendFenceAndReadyState(t *testing.T) {
 	tests := []struct {
 		name   string
 		change func(*testing.T, *fixture)
@@ -302,12 +304,6 @@ func TestPreStopIntentRequiresExactPendingBackendFenceAndReadyOwners(t *testing.
 				t.Fatal(err)
 			}
 		}},
-		{"owner set changed", func(t *testing.T, f *fixture) {
-			t.Helper()
-			if err := f.clients.CoreV1().Pods("workload").Delete(context.Background(), "raw-instance", meta.DeleteOptions{}); err != nil {
-				t.Fatal(err)
-			}
-		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -315,7 +311,7 @@ func TestPreStopIntentRequiresExactPendingBackendFenceAndReadyOwners(t *testing.
 			test.change(t, f)
 			req := request(t, intentKind, objectMap(intentKind, "release", f.name, f.binding))
 			if response := f.h.Handle(context.Background(), req); response.Allowed {
-				t.Fatal("pre-stop intent admitted without exact Pending backend fence and Ready owners")
+				t.Fatal("pre-stop intent admitted without exact Pending backend fence and Ready state")
 			}
 		})
 	}
@@ -471,7 +467,7 @@ func TestConfigurationRegistersAllTerminalOperationsFailClosed(t *testing.T) {
 		Service:  &admreg.ServiceReference{Namespace: "release", Name: "operator", Path: &path},
 		CABundle: []byte("ca"),
 	})
-	if err != nil || registration == nil || len(registration.Webhooks) != 1 {
+	if err != nil || registration == nil || len(registration.Webhooks) != 2 {
 		t.Fatal("terminal admission registration unavailable", err)
 	}
 	webhook := registration.Webhooks[0]
@@ -486,6 +482,205 @@ func TestConfigurationRegistersAllTerminalOperationsFailClosed(t *testing.T) {
 		"nfsdetachintents", "nfsdetachintents/*", "nfsunmountreceipts", "nfsunmountreceipts/*",
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("resources %v, want %v", got, want)
+	}
+	preparation := registration.Webhooks[1]
+	if len(preparation.Rules) != 1 || preparation.Rules[0].APIGroups[0] != "coordination.k8s.io" ||
+		!reflect.DeepEqual(preparation.Rules[0].Resources, []string{"leases", "leases/*"}) || len(preparation.MatchConditions) != 1 ||
+		!strings.Contains(preparation.MatchConditions[0].Expression, "request.namespace == 'release'") ||
+		!strings.Contains(preparation.MatchConditions[0].Expression, "system:serviceaccount:release:unmounter") ||
+		!strings.Contains(preparation.MatchConditions[0].Expression, "name.startsWith('detach-')") {
+		t.Fatal("terminal preparation Lease admission registration unavailable")
+	}
+}
+
+func preparationRequest(t *testing.T, f *fixture) admission.Request {
+	t.Helper()
+	storeIntent(t, f)
+	mounts, err := terminalprep.MountsDigest([]string{"/var/lib/kubelet/owner-mount"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := terminalprep.NewLease("release", f.name, f.binding.NodePublicID, "intent-uid", "30", f.binding, mounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
+		Name: f.name, Namespace: "release", Operation: admissionv1.Create,
+		Kind:     meta.GroupVersionKind{Group: "coordination.k8s.io", Version: "v1", Kind: "Lease"},
+		Resource: meta.GroupVersionResource{Group: "coordination.k8s.io", Version: "v1", Resource: "leases"},
+		UserInfo: auth.UserInfo{Username: "system:serviceaccount:release:unmounter"}, Object: runtime.RawExtension{Raw: raw},
+	}}
+	addNodeIdentity(&req, "node-a", "node-uid")
+	return req
+}
+
+func TestPreparationLeaseCreatorUpdateAndDelete(t *testing.T) {
+	f := newFixture(t)
+	create := preparationRequest(t, f)
+	if response := f.h.Handle(context.Background(), create); !response.Allowed {
+		t.Fatal("node preparation CREATE denied", response.Result)
+	}
+	create.UserInfo.Username = "tenant"
+	if response := f.h.Handle(context.Background(), create); response.Allowed {
+		t.Fatal("foreign preparation creator admitted")
+	}
+	create.UserInfo.Username = "system:serviceaccount:release:unmounter"
+	create.Operation = admissionv1.Update
+	if response := f.h.Handle(context.Background(), create); response.Allowed {
+		t.Fatal("preparation UPDATE admitted")
+	}
+
+	var stored coordination.Lease
+	if err := json.Unmarshal(create.Object.Raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	stored.UID, stored.ResourceVersion = "prep-uid", "prep-rv"
+	if _, err := f.clients.CoordinationV1().Leases("release").Create(context.Background(), &stored, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	uid, rv := stored.UID, stored.ResourceVersion
+	options, _ := json.Marshal(meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}})
+	create.Operation, create.UserInfo.Username, create.Options.Raw = admissionv1.Delete, "system:serviceaccount:backend:publisher", options
+	if response := f.h.Handle(context.Background(), create); !response.Allowed {
+		t.Fatal("preconditioned Backend preparation cleanup denied", response.Result)
+	}
+	create.UserInfo.Username = "system:serviceaccount:release:unmounter"
+	if response := f.h.Handle(context.Background(), create); response.Allowed {
+		t.Fatal("node preparation DELETE admitted")
+	}
+}
+
+func TestPreparationLeaseAllowsOwnerDisappearanceBeforeStop(t *testing.T) {
+	f := newFixture(t)
+	if err := f.clients.CoreV1().Pods("workload").Delete(context.Background(), "raw-instance", meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	request := preparationRequest(t, f)
+	if response := f.h.Handle(context.Background(), request); !response.Allowed {
+		t.Fatal("pre-stop preparation with narrowed owner inventory denied", response.Result)
+	}
+}
+
+func TestPreparationLeaseAllowsStoppedSameAnchorRebind(t *testing.T) {
+	f := newFixture(t)
+	oldName, oldBinding := f.name, f.binding
+	storeIntent(t, f)
+	mounts, err := terminalprep.MountsDigest([]string{"/var/lib/kubelet/owner-mount"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPreparation, err := terminalprep.NewLease("release", oldName, oldBinding.NodePublicID, "intent-uid", "30", oldBinding, mounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPreparation.UID, oldPreparation.ResourceVersion = "old-prep-uid", "old-prep-rv"
+	if _, err = f.clients.CoordinationV1().Leases("release").Create(context.Background(), oldPreparation, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	placementName, err := placementname.CanonicalName(oldBinding.InstancePublicID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	placement, err := f.clients.CoordinationV1().Leases("release").Get(context.Background(), placementName, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	placement.ResourceVersion = "40"
+	placement.Annotations["storage.gpustack.ai/fence-epoch"] = "8"
+	placement, err = f.clients.CoordinationV1().Leases("release").Update(context.Background(), placement, meta.UpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.binding.FenceEpoch, f.binding.LeaseResourceVersion = 8, placement.ResourceVersion
+	f.name = carrierName(f.binding.InstancePublicID, f.binding.FenceEpoch)
+	f.fence.state.Lease = placement.DeepCopy()
+	f.fence.state.Request.FenceEpoch = 8
+
+	if err = f.clients.CoreV1().Pods("workload").Delete(context.Background(), "raw-instance", meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	instance, err := f.clients.WorkerV1alpha1().Instances("workload").Get(context.Background(), "raw-instance", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := true
+	instance.Spec.Stop, instance.Status.Phase, instance.Status.NodeName = &stop, "Stopped", ""
+	if _, err = f.clients.WorkerV1alpha1().Instances("workload").Update(context.Background(), instance, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	intent := request(t, intentKind, objectMap(intentKind, "release", f.name, f.binding))
+	if response := f.h.Handle(context.Background(), intent); !response.Allowed {
+		t.Fatal("same-anchor stopped intent rebind denied", response.Result)
+	}
+	request := preparationRequest(t, f)
+	if response := f.h.Handle(context.Background(), request); !response.Allowed {
+		t.Fatal("same-anchor stopped preparation rebind denied", response.Result)
+	}
+}
+
+func TestTerminalRecoveryRejectsAmbiguousPreparedAnchor(t *testing.T) {
+	f := newFixture(t)
+	storeIntent(t, f)
+	mounts, err := terminalprep.MountsDigest([]string{"/var/lib/kubelet/owner-mount"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := terminalprep.NewLease("release", f.name, f.binding.NodePublicID, "intent-uid", "30", f.binding, mounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.UID, first.ResourceVersion = "prep-one-uid", "prep-one-rv"
+	if _, err = f.clients.CoordinationV1().Leases("release").Create(context.Background(), first, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	secondBinding := f.binding
+	secondBinding.FenceEpoch, secondBinding.LeaseResourceVersion = 6, "9"
+	secondName := carrierName(secondBinding.InstancePublicID, secondBinding.FenceEpoch)
+	secondObject := &unstructured.Unstructured{Object: objectMap(intentKind, "release", secondName, secondBinding)}
+	secondObject.SetUID("second-intent-uid")
+	secondObject.SetResourceVersion("31")
+	if _, err = f.carriers.Resource(intentGVR).Namespace("release").Create(context.Background(), secondObject, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := terminalprep.NewLease("release", secondName, secondBinding.NodePublicID, "second-intent-uid", "31", secondBinding, mounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.UID, second.ResourceVersion = "prep-two-uid", "prep-two-rv"
+	if _, err = f.clients.CoordinationV1().Leases("release").Create(context.Background(), second, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	placementName, err := placementname.CanonicalName(f.binding.InstancePublicID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	placement, err := f.clients.CoordinationV1().Leases("release").Get(context.Background(), placementName, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	placement.ResourceVersion = "40"
+	placement.Annotations["storage.gpustack.ai/fence-epoch"] = "8"
+	placement, err = f.clients.CoordinationV1().Leases("release").Update(context.Background(), placement, meta.UpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.binding.FenceEpoch, f.binding.LeaseResourceVersion = 8, placement.ResourceVersion
+	f.name = carrierName(f.binding.InstancePublicID, f.binding.FenceEpoch)
+	f.fence.state.Lease = placement.DeepCopy()
+	f.fence.state.Request.FenceEpoch = 8
+	terminalizeFixture(t, f)
+
+	intent := request(t, intentKind, objectMap(intentKind, "release", f.name, f.binding))
+	if response := f.h.Handle(context.Background(), intent); response.Allowed {
+		t.Fatal("ambiguous same-anchor recovery intent admitted")
 	}
 }
 

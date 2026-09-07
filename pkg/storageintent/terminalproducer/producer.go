@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	coordination "k8s.io/api/coordination/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -22,6 +23,7 @@ import (
 	"gpustack.ai/gpustack/pkg/storageintent/placementadmission"
 	"gpustack.ai/gpustack/pkg/storageintent/placementlease"
 	"gpustack.ai/gpustack/pkg/storageintent/placementname"
+	"gpustack.ai/gpustack/pkg/storageintent/terminalprep"
 )
 
 const (
@@ -48,9 +50,17 @@ type Attempt struct {
 	PersistentVolumeName  string
 }
 
-// HostUnmount is the narrow seam around the privileged host operation.
+// Preparation is returned only after the exact nonempty mount journal and its
+// containing directory have been fsynced.
+type Preparation struct {
+	Anchor, BindingDigest, MountsDigest string
+}
+
+// HostUnmount is the deep seam around the privileged host operation.
 type HostUnmount interface {
-	Ensure(context.Context, Attempt) error
+	Prepare(context.Context, Attempt) (Preparation, error)
+	Unmount(context.Context, Attempt) error
+	JournalAnchors() ([]string, error)
 	Forget(string) error
 }
 
@@ -100,6 +110,10 @@ func (p *Producer) runIntents(ctx context.Context) error {
 			}
 			continue
 		}
+		// Journal GC is maintenance, not terminalization authority. Failure
+		// preserves every journal and is retried on the next relist without
+		// blocking reconciliation of live intents.
+		_ = p.reconcileJournals(ctx)
 		for i := range items {
 			_ = p.Reconcile(ctx, &items[i])
 		}
@@ -226,6 +240,10 @@ func (p *Producer) consume(ctx context.Context, stream watch.Interface) {
 			if !ok || event.Type == watch.Error {
 				return
 			}
+			if event.Type == watch.Deleted {
+				_ = p.reconcileJournals(ctx)
+				continue
+			}
 			if event.Type != watch.Added && event.Type != watch.Modified {
 				continue
 			}
@@ -237,9 +255,9 @@ func (p *Producer) consume(ctx context.Context, stream watch.Interface) {
 	}
 }
 
-// Reconcile is intentionally level based. It resolves an ambiguous receipt
-// CREATE before entering the host seam and revalidates both intent and Lease
-// after the unmount before publishing evidence.
+// Reconcile is intentionally level based. The node first journals live owner
+// mounts and publishes immutable preparation. It never unmounts until a later
+// exact inventory proves every owner is gone.
 func (p *Producer) Reconcile(parent context.Context, observed *storage.NFSDetachIntent) error {
 	if p == nil || observed == nil || parent.Err() != nil {
 		return errUnavailable
@@ -256,41 +274,56 @@ func (p *Producer) Reconcile(parent context.Context, observed *storage.NFSDetach
 		len(intent.Spec.OwnerPodUIDs) == 0 || !sameOwnerUIDs(intent.Spec.OwnerPodUIDs) {
 		return errUnavailable
 	}
-	node, err := p.client.CoreV1().Nodes().Get(ctx, p.config.NodeName, meta.GetOptions{})
-	if err != nil || node == nil || node.DeletionTimestamp != nil || string(node.UID) != intent.Spec.NodeUID ||
-		node.Labels[identityLabel] != intent.Spec.NodePublicID {
+	if err = p.exactNode(ctx, intent.Spec); err != nil {
+		return errUnavailable
+	}
+	anchor, err := terminalprep.Anchor(intent.Spec)
+	if err != nil {
 		return errUnavailable
 	}
 	if done, err := p.receiptExists(ctx, intent); err != nil || done {
 		if err != nil {
 			return err
 		}
-		return p.host.Forget(string(intent.UID))
+		return nil
 	}
-	if err = p.exactLease(ctx, intent.Spec); err != nil {
-		return err
+	if err = p.exactLease(ctx, intent.Spec); err != nil || p.exactPending(ctx, intent.Spec) != nil {
+		return errUnavailable
 	}
 	pv, err := p.persistentVolume(ctx, intent.Spec.PVUID)
 	if err != nil {
 		return err
 	}
-	gone, err := p.ownersGone(ctx, pv.Spec.ClaimRef.Namespace, intent.Spec.OwnerPodUIDs)
-	if err != nil || !gone {
+	allOwners, gone, err := p.ownerState(ctx, pv.Spec.ClaimRef.Namespace, intent.Spec)
+	if err != nil {
 		return errUnavailable
 	}
 	attempt := Attempt{
 		IntentUID: string(intent.UID), IntentResourceVersion: intent.ResourceVersion,
 		Binding: intent.Spec, PersistentVolumeName: pv.Name,
 	}
-	if err = p.host.Ensure(ctx, attempt); err != nil {
-		return err
-	}
-	current, err := p.currentIntent(ctx, intent.Name)
-	if err != nil || current.UID != intent.UID || current.ResourceVersion != intent.ResourceVersion ||
-		!reflect.DeepEqual(current.Spec, intent.Spec) || p.exactLease(ctx, intent.Spec) != nil {
+	prepared, err := p.host.Prepare(ctx, attempt)
+	if err != nil || prepared.Anchor != anchor {
 		return errUnavailable
 	}
-	if gone, err = p.ownersGone(ctx, pv.Spec.ClaimRef.Namespace, intent.Spec.OwnerPodUIDs); err != nil || !gone {
+	if err = p.revalidate(ctx, intent, pv, allOwners, gone); err != nil {
+		return err
+	}
+	preparation, err := p.ensurePreparation(ctx, intent, prepared)
+	if err != nil {
+		return err
+	}
+	if !gone {
+		return nil
+	}
+	if err = p.host.Unmount(ctx, attempt); err != nil {
+		return err
+	}
+	if err = p.revalidate(ctx, intent, pv, false, true); err != nil {
+		return err
+	}
+	if current, getErr := p.client.CoordinationV1().Leases(p.config.Namespace).Get(ctx, intent.Name, meta.GetOptions{}); getErr != nil ||
+		!reflect.DeepEqual(current, preparation) {
 		return errUnavailable
 	}
 	receipt := &storage.NFSUnmountReceipt{
@@ -304,7 +337,7 @@ func (p *Producer) Reconcile(parent context.Context, observed *storage.NFSDetach
 		if readErr != nil || !done {
 			return errUnavailable
 		}
-		return p.host.Forget(string(intent.UID))
+		return nil
 	}
 	if err != nil || created == nil || created.UID == "" || created.Name != receipt.Name || created.Namespace != receipt.Namespace ||
 		!reflect.DeepEqual(created.Spec, receipt.Spec) {
@@ -314,12 +347,235 @@ func (p *Producer) Reconcile(parent context.Context, observed *storage.NFSDetach
 	if err != nil || !done {
 		return errUnavailable
 	}
-	return p.host.Forget(string(intent.UID))
+	return nil
 }
 
-func (p *Producer) ownersGone(ctx context.Context, namespace string, ownerUIDs []string) (bool, error) {
+type carrierInventory struct {
+	anchors      map[string]bool
+	fingerprints []string
+}
+
+// reconcileJournals is level based: startup, relist, and delete events all
+// prove two identical complete carrier inventories before removing an orphan.
+func (p *Producer) reconcileJournals(ctx context.Context) error {
+	first, err := p.carrierInventory(ctx)
+	if err != nil {
+		return errUnavailable
+	}
+	anchors, err := p.host.JournalAnchors()
+	if err != nil {
+		return errUnavailable
+	}
+	second, err := p.carrierInventory(ctx)
+	if err != nil || !reflect.DeepEqual(first, second) {
+		return errUnavailable
+	}
+	for _, anchor := range anchors {
+		if !first.anchors[anchor] {
+			if err = p.host.Forget(anchor); err != nil {
+				return errUnavailable
+			}
+		}
+	}
+	return nil
+}
+
+func (p *Producer) carrierInventory(ctx context.Context) (carrierInventory, error) {
+	result := carrierInventory{anchors: make(map[string]bool)}
+	if err := p.collectIntents(ctx, &result); err != nil {
+		return carrierInventory{}, err
+	}
+	if err := p.collectReceipts(ctx, &result); err != nil {
+		return carrierInventory{}, err
+	}
+	if err := p.collectPreparations(ctx, &result); err != nil {
+		return carrierInventory{}, err
+	}
+	sort.Strings(result.fingerprints)
+	return result, nil
+}
+
+func (p *Producer) addCarrier(result *carrierInventory, kind string, object meta.ObjectMeta, anchor string) error {
+	if result == nil || object.Namespace != p.config.Namespace || object.Name == "" || object.UID == "" ||
+		object.ResourceVersion == "" || strings.ContainsAny(object.Name+string(object.UID)+object.ResourceVersion+anchor, "\x00\r\n") {
+		return errUnavailable
+	}
+	deleting := ""
+	if object.DeletionTimestamp != nil {
+		deleting = object.DeletionTimestamp.UTC().Format(time.RFC3339Nano)
+	}
+	result.anchors[anchor] = true
+	result.fingerprints = append(result.fingerprints, strings.Join([]string{
+		kind, object.Namespace, object.Name, string(object.UID), object.ResourceVersion, deleting, anchor,
+	}, "\x00"))
+	return nil
+}
+
+func (p *Producer) collectIntents(ctx context.Context, result *carrierInventory) error {
+	version, token := "", ""
+	seen := make(map[string]bool)
+	for page := 0; page < 100; page++ {
+		list, err := p.client.StorageIntentV1alpha1().NFSDetachIntents(p.config.Namespace).List(ctx, meta.ListOptions{Limit: 200, Continue: token})
+		if err != nil || list == nil || len(list.Items) > 200 || (page > 0 && list.ResourceVersion != version) {
+			return errUnavailable
+		}
+		if page == 0 {
+			version = list.ResourceVersion
+		}
+		for i := range list.Items {
+			anchor, anchorErr := terminalprep.Anchor(list.Items[i].Spec)
+			if anchorErr != nil || p.addCarrier(result, "intent", list.Items[i].ObjectMeta, anchor) != nil {
+				return errUnavailable
+			}
+		}
+		if list.Continue == "" {
+			return nil
+		}
+		if len(list.Items) == 0 || seen[list.Continue] {
+			return errUnavailable
+		}
+		seen[list.Continue], token = true, list.Continue
+	}
+	return errUnavailable
+}
+
+func (p *Producer) collectReceipts(ctx context.Context, result *carrierInventory) error {
+	version, token := "", ""
+	seen := make(map[string]bool)
+	for page := 0; page < 100; page++ {
+		list, err := p.client.StorageIntentV1alpha1().NFSUnmountReceipts(p.config.Namespace).List(ctx, meta.ListOptions{Limit: 200, Continue: token})
+		if err != nil || list == nil || len(list.Items) > 200 || (page > 0 && list.ResourceVersion != version) {
+			return errUnavailable
+		}
+		if page == 0 {
+			version = list.ResourceVersion
+		}
+		for i := range list.Items {
+			anchor, anchorErr := terminalprep.Anchor(list.Items[i].Spec.NFSTerminalBinding)
+			if anchorErr != nil || p.addCarrier(result, "receipt", list.Items[i].ObjectMeta, anchor) != nil {
+				return errUnavailable
+			}
+		}
+		if list.Continue == "" {
+			return nil
+		}
+		if len(list.Items) == 0 || seen[list.Continue] {
+			return errUnavailable
+		}
+		seen[list.Continue], token = true, list.Continue
+	}
+	return errUnavailable
+}
+
+func (p *Producer) collectPreparations(ctx context.Context, result *carrierInventory) error {
+	version, token := "", ""
+	seen := make(map[string]bool)
+	for page := 0; page < 100; page++ {
+		list, err := p.client.CoordinationV1().Leases(p.config.Namespace).List(ctx, meta.ListOptions{Limit: 200, Continue: token})
+		if err != nil || list == nil || len(list.Items) > 200 || (page > 0 && list.ResourceVersion != version) {
+			return errUnavailable
+		}
+		if page == 0 {
+			version = list.ResourceVersion
+		}
+		for i := range list.Items {
+			if _, terminal := list.Items[i].Annotations[terminalprep.AnchorKey]; !terminal {
+				continue
+			}
+			proof, readErr := terminalprep.Read(&list.Items[i], nil, "", "", true)
+			if readErr != nil || p.addCarrier(result, "preparation", list.Items[i].ObjectMeta, proof.Anchor) != nil {
+				return errUnavailable
+			}
+		}
+		if list.Continue == "" {
+			return nil
+		}
+		if len(list.Items) == 0 || seen[list.Continue] {
+			return errUnavailable
+		}
+		seen[list.Continue], token = true, list.Continue
+	}
+	return errUnavailable
+}
+
+func (p *Producer) revalidate(ctx context.Context, intent *storage.NFSDetachIntent, pv *core.PersistentVolume, allOwners, gone bool) error {
+	current, err := p.currentIntent(ctx, intent.Name)
+	if err != nil || current.UID != intent.UID || current.ResourceVersion != intent.ResourceVersion ||
+		!reflect.DeepEqual(current.Spec, intent.Spec) || p.exactLease(ctx, intent.Spec) != nil ||
+		p.exactPending(ctx, intent.Spec) != nil || p.exactNode(ctx, intent.Spec) != nil {
+		return errUnavailable
+	}
+	currentPV, err := p.persistentVolume(ctx, intent.Spec.PVUID)
+	if err != nil || !reflect.DeepEqual(currentPV, pv) {
+		return errUnavailable
+	}
+	currentAll, currentGone, err := p.ownerState(ctx, pv.Spec.ClaimRef.Namespace, intent.Spec)
+	if err != nil || currentAll != allOwners || currentGone != gone {
+		return errUnavailable
+	}
+	return nil
+}
+
+func (p *Producer) exactNode(ctx context.Context, binding storage.NFSTerminalBinding) error {
+	node, err := p.client.CoreV1().Nodes().Get(ctx, p.config.NodeName, meta.GetOptions{})
+	if err != nil || node == nil || node.DeletionTimestamp != nil || node.ResourceVersion == "" ||
+		string(node.UID) != binding.NodeUID || node.Labels[identityLabel] != binding.NodePublicID {
+		return errUnavailable
+	}
+	return nil
+}
+
+func (p *Producer) exactPending(ctx context.Context, binding storage.NFSTerminalBinding) error {
+	name, err := placementname.CanonicalName(binding.InstancePublicID)
+	if err != nil {
+		return errUnavailable
+	}
+	snapshot, err := p.client.StorageIntentV1alpha1().NFSPlacementSnapshots(p.config.Namespace).Get(ctx, name, meta.GetOptions{})
+	if err != nil || snapshot == nil || snapshot.Name != name || snapshot.Namespace != p.config.Namespace || snapshot.UID == "" ||
+		snapshot.ResourceVersion == "" || snapshot.DeletionTimestamp != nil || snapshot.Spec.ContractVersion != 1 ||
+		snapshot.Spec.Phase != "Pending" || snapshot.Spec.InstancePublicID != binding.InstancePublicID ||
+		snapshot.Spec.RelationshipPublicID != binding.RelationshipPublicID || snapshot.Spec.PublicationGeneration != binding.PublicationGeneration {
+		return errUnavailable
+	}
+	confirmed, err := p.client.StorageIntentV1alpha1().NFSPlacementSnapshots(p.config.Namespace).Get(ctx, name, meta.GetOptions{})
+	if err != nil || !reflect.DeepEqual(confirmed, snapshot) {
+		return errUnavailable
+	}
+	return nil
+}
+
+func (p *Producer) ensurePreparation(ctx context.Context, intent *storage.NFSDetachIntent, prepared Preparation) (*coordination.Lease, error) {
+	expected, err := terminalprep.NewLease(
+		p.config.Namespace, intent.Name, intent.Spec.NodePublicID, string(intent.UID), intent.ResourceVersion, intent.Spec, prepared.MountsDigest,
+	)
+	if err != nil || expected.Annotations[terminalprep.AnchorKey] != prepared.Anchor ||
+		expected.Annotations[terminalprep.BindingDigestKey] != prepared.BindingDigest {
+		return nil, errUnavailable
+	}
+	leases := p.client.CoordinationV1().Leases(p.config.Namespace)
+	current, err := leases.Get(ctx, intent.Name, meta.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		current, err = leases.Create(ctx, expected, meta.CreateOptions{})
+	} else if err != nil {
+		return nil, errUnavailable
+	}
+	if err != nil || current == nil {
+		return nil, errUnavailable
+	}
+	if _, err = terminalprep.Read(current, &intent.Spec, string(intent.UID), intent.ResourceVersion, true); err != nil {
+		return nil, errUnavailable
+	}
+	confirmed, err := leases.Get(ctx, intent.Name, meta.GetOptions{})
+	if err != nil || !reflect.DeepEqual(confirmed, current) {
+		return nil, errUnavailable
+	}
+	return confirmed, nil
+}
+
+func (p *Producer) ownerState(ctx context.Context, namespace string, binding storage.NFSTerminalBinding) (bool, bool, error) {
+	ownerUIDs := binding.OwnerPodUIDs
 	if len(validation.IsDNS1123Label(namespace)) != 0 || len(ownerUIDs) == 0 || !sameOwnerUIDs(ownerUIDs) {
-		return false, errUnavailable
+		return false, false, errUnavailable
 	}
 	wanted := make(map[string]bool, len(ownerUIDs))
 	for _, uid := range ownerUIDs {
@@ -330,26 +586,39 @@ func (p *Producer) ownersGone(ctx context.Context, namespace string, ownerUIDs [
 	for page := 0; page < 100; page++ {
 		list, err := p.client.CoreV1().Pods(namespace).List(ctx, meta.ListOptions{Limit: 200, Continue: token})
 		if err != nil || list == nil || len(list.Items) > 200 {
-			return false, errUnavailable
+			return false, false, errUnavailable
 		}
 		for i := range list.Items {
 			pod := &list.Items[i]
 			if pod.Namespace != namespace || pod.Name == "" || pod.UID == "" || pod.ResourceVersion == "" {
-				return false, errUnavailable
+				return false, false, errUnavailable
 			}
-			if wanted[string(pod.UID)] {
-				return false, nil
+			controllers := make([]meta.OwnerReference, 0, 1)
+			for _, owner := range pod.OwnerReferences {
+				if owner.Controller != nil && *owner.Controller {
+					controllers = append(controllers, owner)
+				}
 			}
+			owned := len(controllers) == 1 && string(controllers[0].UID) == binding.InstanceUID
+			if !owned && !wanted[string(pod.UID)] {
+				continue
+			}
+			if !owned || controllers[0].APIVersion != "worker.gpustack.ai/v1alpha1" || controllers[0].Kind != "Instance" ||
+				controllers[0].Name == "" || pod.Spec.NodeName != p.config.NodeName || !wanted[string(pod.UID)] {
+				return false, false, errUnavailable
+			}
+			delete(wanted, string(pod.UID))
 		}
 		if list.Continue == "" {
-			return true, nil
+			live := len(ownerUIDs) - len(wanted)
+			return live == len(ownerUIDs), live == 0, nil
 		}
 		if len(list.Items) == 0 || seen[list.Continue] {
-			return false, errUnavailable
+			return false, false, errUnavailable
 		}
 		seen[list.Continue], token = true, list.Continue
 	}
-	return false, errUnavailable
+	return false, false, errUnavailable
 }
 
 func (p *Producer) currentIntent(ctx context.Context, name string) (*storage.NFSDetachIntent, error) {

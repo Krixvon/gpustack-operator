@@ -34,7 +34,17 @@ func TestHostRequiresAndPerformsRealNFSMountUnmount(t *testing.T) {
 	runner := &runnerFixture{path: mountInfo}
 	host := &Host{KubeletRoot: "/var/lib/kubelet", MountInfoPath: mountInfo, JournalDir: filepath.Join(dir, "journal"), Runner: runner}
 	attempt := testAttempt()
-	if err := host.Ensure(context.Background(), attempt); err != nil {
+	prepared, err := host.Prepare(context.Background(), attempt)
+	if err != nil || prepared.MountsDigest == "" {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(host.journalPath(prepared.Anchor)); err != nil {
+		t.Fatal("Prepare returned before durable journal publication", err)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatal("Prepare unmounted a live owner")
+	}
+	if err = host.Unmount(context.Background(), attempt); err != nil {
 		t.Fatal(err)
 	}
 	if len(runner.calls) != 1 || runner.calls[0] != target {
@@ -42,11 +52,31 @@ func TestHostRequiresAndPerformsRealNFSMountUnmount(t *testing.T) {
 	}
 	// Completed exact journal permits restart convergence without pretending an
 	// unrelated initially absent mount was a successful unmount.
-	if err := host.Ensure(context.Background(), attempt); err != nil {
+	if err := host.Unmount(context.Background(), attempt); err != nil {
 		t.Fatal(err)
 	}
 	if len(runner.calls) != 1 {
 		t.Fatalf("restart repeated unmount: %#v", runner.calls)
+	}
+}
+
+func TestHostRejectsCorruptStableJournal(t *testing.T) {
+	dir := t.TempDir()
+	mountInfo := filepath.Join(dir, "mountinfo")
+	target := "/var/lib/kubelet/pods/pod-uid/volumes/kubernetes.io~csi/pvc-volume/mount"
+	if err := os.WriteFile(mountInfo, []byte("36 25 0:32 / "+target+" rw - nfs server:/share rw\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host := &Host{KubeletRoot: "/var/lib/kubelet", MountInfoPath: mountInfo, JournalDir: filepath.Join(dir, "journal"), Runner: &runnerFixture{path: mountInfo}}
+	prepared, err := host.Prepare(context.Background(), testAttempt())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(host.journalPath(prepared.Anchor), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = host.Prepare(context.Background(), testAttempt()); err == nil {
+		t.Fatal("corrupt journal accepted")
 	}
 }
 
@@ -57,12 +87,12 @@ func TestHostInitiallyAbsentMountIsNeverSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := &Host{KubeletRoot: "/var/lib/kubelet", MountInfoPath: mountInfo, JournalDir: filepath.Join(dir, "journal"), Runner: &runnerFixture{path: mountInfo}}
-	if err := host.Ensure(context.Background(), testAttempt()); err == nil {
+	if _, err := host.Prepare(context.Background(), testAttempt()); err == nil {
 		t.Fatal("absent mount accepted")
 	}
 }
 
-func TestHostRejectsDifferentLeaseRVAgainstJournal(t *testing.T) {
+func TestHostRebindsDifferentLeaseRVAgainstStableAnchor(t *testing.T) {
 	dir := t.TempDir()
 	mountInfo := filepath.Join(dir, "mountinfo")
 	target := "/var/lib/kubelet/pods/pod-uid/volumes/kubernetes.io~csi/pvc-volume/mount"
@@ -71,20 +101,48 @@ func TestHostRejectsDifferentLeaseRVAgainstJournal(t *testing.T) {
 	}
 	host := &Host{KubeletRoot: "/var/lib/kubelet", MountInfoPath: mountInfo, JournalDir: filepath.Join(dir, "journal"), Runner: &runnerFixture{path: mountInfo}}
 	attempt := testAttempt()
-	if err := host.Ensure(context.Background(), attempt); err != nil {
+	first, err := host.Prepare(context.Background(), attempt)
+	if err != nil {
 		t.Fatal(err)
 	}
 	attempt.IntentResourceVersion = "other-rv"
-	if err := host.Ensure(context.Background(), attempt); err == nil {
-		t.Fatal("different attempt reused journal")
+	attempt.IntentUID = "replacement-intent"
+	attempt.Binding.LeaseResourceVersion = "replacement-lease-rv"
+	second, err := host.Prepare(context.Background(), attempt)
+	if err != nil || first.Anchor != second.Anchor || first.BindingDigest == second.BindingDigest || first.MountsDigest != second.MountsDigest {
+		t.Fatal("identical immutable tuple did not rebind", err)
 	}
 }
 
 func TestHostForgetMissingJournalIsIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	host := &Host{JournalDir: filepath.Join(dir, "missing")}
-	if err := host.Forget("intent-uid"); err != nil {
+	if err := host.Forget("69f8b5a4b8ce18b92c089e96bb90d14975a1c2b4e2503f89e1387b8735720dc0"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHostJournalAnchorsListsValidatedDurableJournals(t *testing.T) {
+	dir := t.TempDir()
+	mountInfo := filepath.Join(dir, "mountinfo")
+	target := "/var/lib/kubelet/pods/pod-uid/volumes/kubernetes.io~csi/pvc-volume/mount"
+	if err := os.WriteFile(mountInfo, []byte("36 25 0:32 / "+target+" rw - nfs server:/share rw\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host := &Host{KubeletRoot: "/var/lib/kubelet", MountInfoPath: mountInfo, JournalDir: filepath.Join(dir, "journal"), Runner: &runnerFixture{path: mountInfo}}
+	prepared, err := host.Prepare(context.Background(), testAttempt())
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchors, err := host.JournalAnchors()
+	if err != nil || len(anchors) != 1 || anchors[0] != prepared.Anchor {
+		t.Fatalf("anchors=%#v err=%v", anchors, err)
+	}
+	if err = os.WriteFile(filepath.Join(host.JournalDir, "ambiguous.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = host.JournalAnchors(); err == nil {
+		t.Fatal("ambiguous durable journal inventory accepted")
 	}
 }
 

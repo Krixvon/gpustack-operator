@@ -131,6 +131,34 @@ webhooks:
         apiVersions: [v1alpha1]
         resources: [nfsdetachintents, "nfsdetachintents/*", nfsunmountreceipts, "nfsunmountreceipts/*"]
         scope: Namespaced
+  - name: nfs-terminal-preparation.storage.gpustack.ai
+    admissionReviewVersions: [v1]
+    failurePolicy: Fail
+    matchPolicy: Exact
+    sideEffects: None
+    timeoutSeconds: 5
+    clientConfig:
+      caBundle: {{ $ca | b64enc }}
+      service:
+        name: {{ include "gpustack-operator.worker.fullname" . }}
+        namespace: {{ include "gpustack-operator.namespace" . }}
+        path: /validate-storage-gpustack-ai-v1alpha1-nfsterminalcarriers
+        port: 443
+    rules:
+      - operations: ["*"]
+        apiGroups: [coordination.k8s.io]
+        apiVersions: [v1]
+        resources: [leases, "leases/*"]
+        scope: Namespaced
+    matchConditions:
+      - name: terminal-preparation-annotation
+        expression: >-
+          request.namespace == '{{ $releaseNamespace }}' &&
+          (request.userInfo.username == 'system:serviceaccount:{{ $releaseNamespace }}:{{ include "gpustack-operator.worker.fullname" . }}-storage-unmounter' ||
+           (request.operation != 'DELETE' && (object.metadata.name.startsWith('detach-') ||
+            (has(object.metadata.annotations) && 'storage.gpustack.ai/terminal-anchor' in object.metadata.annotations))) ||
+           (request.operation != 'CREATE' && (oldObject.metadata.name.startsWith('detach-') ||
+            (has(oldObject.metadata.annotations) && 'storage.gpustack.ai/terminal-anchor' in oldObject.metadata.annotations))))
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration

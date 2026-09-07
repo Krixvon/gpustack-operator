@@ -10,6 +10,7 @@ import (
 	"time"
 
 	admissionv1 "k8s.io/api/admission/v1"
+	coordination "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -19,19 +20,23 @@ import (
 	storage "gpustack.ai/gpustack/api/storageintent/v1alpha1"
 	worker "gpustack.ai/gpustack/api/worker/v1alpha1"
 	"gpustack.ai/gpustack/pkg/storageintent/placementname"
+	"gpustack.ai/gpustack/pkg/storageintent/terminalprep"
 )
 
 const (
-	intentKind      = "NFSDetachIntent"
-	receiptKind     = "NFSUnmountReceipt"
-	intentResource  = "nfsdetachintents"
-	receiptResource = "nfsunmountreceipts"
-	identityLabel   = "storage.gpustack.ai/node-public-id"
+	intentKind          = "NFSDetachIntent"
+	receiptKind         = "NFSUnmountReceipt"
+	preparationKind     = "TerminalPreparationLease"
+	intentResource      = "nfsdetachintents"
+	receiptResource     = "nfsunmountreceipts"
+	preparationResource = "leases"
+	identityLabel       = "storage.gpustack.ai/node-public-id"
 )
 
 var (
-	intentGVR  = schema.GroupVersionResource{Group: storage.GroupName, Version: "v1alpha1", Resource: intentResource}
-	receiptGVR = schema.GroupVersionResource{Group: storage.GroupName, Version: "v1alpha1", Resource: receiptResource}
+	intentGVR      = schema.GroupVersionResource{Group: storage.GroupName, Version: "v1alpha1", Resource: intentResource}
+	receiptGVR     = schema.GroupVersionResource{Group: storage.GroupName, Version: "v1alpha1", Resource: receiptResource}
+	preparationGVR = schema.GroupVersionResource{Group: "coordination.k8s.io", Version: "v1", Resource: preparationResource}
 )
 
 // Handle admits only authenticated immutable carriers whose full binding is
@@ -48,13 +53,17 @@ func (h *Handler) Handle(ctx context.Context, req admission.Request) admission.R
 		}
 		ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		defer cancel()
-		if h.preconditionedDelete(ctx, resource, req) {
+		if (kind == preparationKind && h.preconditionedPreparationDelete(ctx, req)) ||
+			(kind != preparationKind && h.preconditionedDelete(ctx, resource, req)) {
 			return admission.Allowed("Backend preconditioned carrier cleanup")
 		}
 		return deny
 	}
 	if req.Operation != admissionv1.Create {
 		return deny
+	}
+	if kind == preparationKind {
+		return h.handlePreparationCreate(ctx, req)
 	}
 	if (kind == intentKind && req.UserInfo.Username != h.config.BackendServiceAccount.username()) ||
 		(kind == receiptKind && req.UserInfo.Username != h.config.ReceiptServiceAccount.username()) {
@@ -99,6 +108,60 @@ func (h *Handler) Handle(ctx context.Context, req admission.Request) admission.R
 	return admission.Allowed("current fenced terminal carrier validated")
 }
 
+func (h *Handler) handlePreparationCreate(ctx context.Context, req admission.Request) admission.Response {
+	deny := admission.Denied("terminal preparation rejected")
+	if req.UserInfo.Username != h.config.ReceiptServiceAccount.username() {
+		return deny
+	}
+	nodeName, nodeUID, ok := nodeBoundIdentity(req)
+	if !ok {
+		return deny
+	}
+	if _, err := h.deps.Clients.CoordinationV1().Leases(req.Namespace).Get(ctx, req.Name, meta.GetOptions{}); err == nil || !apierrors.IsNotFound(err) {
+		return deny
+	}
+	var lease coordination.Lease
+	if json.Unmarshal(req.Object.Raw, &lease) != nil {
+		return deny
+	}
+	proof, err := terminalprep.Read(&lease, nil, "", "", false)
+	if err != nil {
+		return deny
+	}
+	intent, err := h.deps.Carriers.Resource(intentGVR).Namespace(req.Namespace).Get(ctx, req.Name, meta.GetOptions{})
+	if err != nil || intent == nil || intent.GetUID() == "" || intent.GetResourceVersion() == "" ||
+		intent.GetDeletionTimestamp() != nil || string(intent.GetUID()) != proof.IntentUID || intent.GetResourceVersion() != proof.IntentResourceVersion {
+		return deny
+	}
+	raw, err := json.Marshal(intent.Object)
+	if err != nil {
+		return deny
+	}
+	binding, _, err := decodeCarrier(raw, intentKind, req.Name, req.Namespace, true)
+	if err != nil || binding.NodeUID != nodeUID || carrierName(binding.InstancePublicID, binding.FenceEpoch) != req.Name {
+		return deny
+	}
+	if _, err = terminalprep.Read(&lease, &binding, string(intent.GetUID()), intent.GetResourceVersion(), false); err != nil ||
+		!h.matchesCurrentBinding(ctx, preparationKind, binding, nodeName, nodeUID) || ctx.Err() != nil {
+		return deny
+	}
+	return admission.Allowed("exact journaled terminal preparation validated")
+}
+
+func (h *Handler) preconditionedPreparationDelete(ctx context.Context, req admission.Request) bool {
+	current, err := h.deps.Clients.CoordinationV1().Leases(req.Namespace).Get(ctx, req.Name, meta.GetOptions{})
+	if err != nil || current == nil {
+		return false
+	}
+	if _, err = terminalprep.Read(current, nil, "", "", true); err != nil {
+		return false
+	}
+	var options meta.DeleteOptions
+	return json.Unmarshal(req.Options.Raw, &options) == nil && options.Preconditions != nil &&
+		options.Preconditions.UID != nil && options.Preconditions.ResourceVersion != nil &&
+		*options.Preconditions.UID == current.UID && *options.Preconditions.ResourceVersion == current.ResourceVersion && ctx.Err() == nil
+}
+
 func (h *Handler) preconditionedDelete(ctx context.Context, resource schema.GroupVersionResource, req admission.Request) bool {
 	current, err := h.deps.Carriers.Resource(resource).Namespace(req.Namespace).Get(ctx, req.Name, meta.GetOptions{})
 	if err != nil || current == nil || current.GetUID() == "" || current.GetResourceVersion() == "" {
@@ -130,8 +193,11 @@ func (h *Handler) matches(req admission.Request) (string, schema.GroupVersionRes
 	for _, candidate := range []struct {
 		kind     string
 		resource schema.GroupVersionResource
-	}{{intentKind, intentGVR}, {receiptKind, receiptGVR}} {
-		kind := meta.GroupVersionKind{Group: storage.GroupName, Version: "v1alpha1", Kind: candidate.kind}
+	}{{intentKind, intentGVR}, {receiptKind, receiptGVR}, {preparationKind, preparationGVR}} {
+		kind := meta.GroupVersionKind{Group: candidate.resource.Group, Version: candidate.resource.Version, Kind: candidate.kind}
+		if candidate.kind == preparationKind {
+			kind.Kind = "Lease"
+		}
 		resource := meta.GroupVersionResource(candidate.resource)
 		if req.Kind == kind && req.Resource == resource && (req.RequestKind == nil || *req.RequestKind == kind) &&
 			(req.RequestResource == nil || *req.RequestResource == resource) {
@@ -242,13 +308,8 @@ func (h *Handler) matchesCurrentBinding(ctx context.Context, kind string, bindin
 		return false
 	}
 	switch kind {
-	case intentKind:
-		phaseAllowed := instance.Status.Phase == "Ready"
-		if *instance.Spec.Stop {
-			phaseAllowed = phaseAllowed || instance.Status.Phase == "Stopping" || instance.Status.Phase == "Deleting"
-		}
-		if !phaseAllowed ||
-			instance.Status.NodeName != boundNodeName || !reflect.DeepEqual(owners, binding.OwnerPodUIDs) {
+	case intentKind, preparationKind:
+		if !h.terminalPreparationAuthorized(ctx, binding, instance, boundNodeName, owners) {
 			return false
 		}
 	case receiptKind:
@@ -260,6 +321,92 @@ func (h *Handler) matchesCurrentBinding(ctx context.Context, kind string, bindin
 	}
 	latest, err := h.deps.Clients.CoordinationV1().Leases(h.config.ReleaseNamespace).Get(ctx, name, meta.GetOptions{})
 	return err == nil && reflect.DeepEqual(latest, lease)
+}
+
+// terminalPreparationAuthorized is the single admission seam for both the
+// intent and preparation sides of one terminal attempt. Before Backend stop,
+// the immutable intent remains the complete owner history even if current Pods
+// have narrowed. After stop begins, both carrier types require exactly one
+// prior admitted preparation for the same stable anchor.
+func (h *Handler) terminalPreparationAuthorized(
+	ctx context.Context,
+	binding storage.NFSTerminalBinding,
+	instance *worker.Instance,
+	boundNodeName string,
+	owners []string,
+) bool {
+	if !*instance.Spec.Stop && instance.Status.Phase == "Ready" && instance.Status.NodeName == boundNodeName &&
+		ownerSubset(owners, binding.OwnerPodUIDs) {
+		return true
+	}
+	recoveryPhase := instance.Status.Phase == "Ready" && instance.Status.NodeName == boundNodeName
+	if *instance.Spec.Stop {
+		recoveryPhase = recoveryPhase ||
+			((instance.Status.Phase == "Stopping" || instance.Status.Phase == "Deleting") && instance.Status.NodeName == boundNodeName) ||
+			(instance.Status.Phase == "Stopped" && (instance.Status.NodeName == "" || instance.Status.NodeName == boundNodeName))
+	}
+	return recoveryPhase && ownerSubset(owners, binding.OwnerPodUIDs) && h.uniquePreparedAnchor(ctx, binding)
+}
+
+// uniquePreparedAnchor proves that recovery has exactly one canonical prior
+// preparation/intent pair for the immutable terminal tuple. Any duplicate or
+// malformed same-anchor history fails closed.
+func (h *Handler) uniquePreparedAnchor(ctx context.Context, binding storage.NFSTerminalBinding) bool {
+	anchor, err := terminalprep.Anchor(binding)
+	if err != nil {
+		return false
+	}
+	leases, err := h.deps.Clients.CoordinationV1().Leases(h.config.ReleaseNamespace).List(ctx, meta.ListOptions{})
+	if err != nil || leases == nil || leases.Continue != "" {
+		return false
+	}
+	found := 0
+	for i := range leases.Items {
+		lease := &leases.Items[i]
+		if lease.Annotations[terminalprep.AnchorKey] != anchor {
+			continue
+		}
+		proof, readErr := terminalprep.Read(lease, nil, "", "", true)
+		if readErr != nil {
+			return false
+		}
+		intent, getErr := h.deps.Carriers.Resource(intentGVR).Namespace(h.config.ReleaseNamespace).Get(ctx, lease.Name, meta.GetOptions{})
+		if getErr != nil || intent == nil || intent.GetUID() == "" || intent.GetResourceVersion() == "" ||
+			intent.GetDeletionTimestamp() != nil || string(intent.GetUID()) != proof.IntentUID || intent.GetResourceVersion() != proof.IntentResourceVersion {
+			return false
+		}
+		raw, marshalErr := json.Marshal(intent.Object)
+		if marshalErr != nil {
+			return false
+		}
+		prior, _, decodeErr := decodeCarrier(raw, intentKind, lease.Name, h.config.ReleaseNamespace, true)
+		priorAnchor, anchorErr := terminalprep.Anchor(prior)
+		if decodeErr != nil || anchorErr != nil || priorAnchor != anchor ||
+			carrierName(prior.InstancePublicID, prior.FenceEpoch) != lease.Name {
+			return false
+		}
+		if _, readErr = terminalprep.Read(lease, &prior, string(intent.GetUID()), intent.GetResourceVersion(), true); readErr != nil {
+			return false
+		}
+		found++
+		if found > 1 {
+			return false
+		}
+	}
+	return found == 1
+}
+
+func ownerSubset(current, historical []string) bool {
+	wanted := make(map[string]bool, len(historical))
+	for _, uid := range historical {
+		wanted[uid] = true
+	}
+	for i, uid := range current {
+		if !wanted[uid] || (i > 0 && current[i-1] >= uid) {
+			return false
+		}
+	}
+	return true
 }
 
 func eligibleNodeName(nodes []storage.NFSEligibleNode, binding storage.NFSTerminalBinding) (string, bool) {
