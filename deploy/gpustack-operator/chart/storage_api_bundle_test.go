@@ -291,7 +291,7 @@ func TestStorageRuntimeRolesProvePositiveAndNegativeAuthorization(t *testing.T) 
 		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "update", true},
 		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "list", false},
 		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "patch", false},
-		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "delete", false},
+		{"test-gpustack-operator-worker-storage-probe", "coordination.k8s.io", "leases", "delete", true},
 		{"test-gpustack-operator-worker-storage-probe", "storage.gpustack.ai", "nfsreachabilityobservations", "delete", false},
 		{"test-gpustack-operator-worker-storage-probe", "", "secrets", "get", false},
 		{"test-gpustack-operator-worker-storage-probe", "", "pods/exec", "create", false},

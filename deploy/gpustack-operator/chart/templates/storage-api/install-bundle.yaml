@@ -184,7 +184,7 @@ webhooks:
     matchConditions:
       # CREATE cannot be restricted by RBAC resourceNames. Match every Lease
       # mutation by the dedicated probe SA, plus every protected name, so its
-      # namespaced create/update verbs cannot become an arbitrary-Lease bypass.
+      # namespaced mutation verbs cannot become an arbitrary-Lease bypass.
       - name: protected-probe-lease-or-identity
         expression: >-
           request.namespace == '{{ $releaseNamespace }}' &&

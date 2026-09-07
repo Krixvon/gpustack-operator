@@ -58,18 +58,13 @@ func (h *Handler) Handle(ctx context.Context, req admission.Request) admission.R
 	if !ok {
 		return deny
 	}
-	var next coordination.Lease
-	if json.Unmarshal(req.Object.Raw, &next) != nil || next.APIVersion != coordination.SchemeGroupVersion.String() || next.Kind != "Lease" ||
-		next.Name != req.Name || next.Namespace != req.Namespace {
-		return deny
-	}
-	key, err := Decode(&next)
-	if err != nil || !MatchesCandidate(&next, key, owner) || !h.currentAuthority(ctx, key, owner) {
-		return deny
-	}
 	client := h.clients.CoordinationV1().Leases(h.config.ReleaseNamespace)
 	switch req.Operation {
 	case admissionv1.Create:
+		next, key, ok := candidate(req.Object.Raw, req.Name, req.Namespace, owner, false)
+		if !ok || !h.currentAuthority(ctx, key, owner) {
+			return deny
+		}
 		if next.UID != "" || next.ResourceVersion != "" {
 			return deny
 		}
@@ -77,19 +72,54 @@ func (h *Handler) Handle(ctx context.Context, req admission.Request) admission.R
 			return deny
 		}
 	case admissionv1.Update:
-		var old coordination.Lease
-		if json.Unmarshal(req.OldObject.Raw, &old) != nil || !MatchesStored(&old, key, owner) ||
+		next, key, ok := candidate(req.Object.Raw, req.Name, req.Namespace, owner, false)
+		if !ok || !h.currentAuthority(ctx, key, owner) {
+			return deny
+		}
+		old, oldKey, oldOK := candidate(req.OldObject.Raw, req.Name, req.Namespace, owner, true)
+		if !oldOK || oldKey != key ||
 			next.UID != old.UID || next.ResourceVersion != old.ResourceVersion {
 			return deny
 		}
 		current, getErr := client.Get(ctx, old.Name, meta.GetOptions{})
-		if getErr != nil || !sameAPIObject(current, &old) || !renewalOnly(&old, &next) {
+		if getErr != nil || !sameAPIObject(current, old) || !renewalOnly(old, next) {
+			return deny
+		}
+	case admissionv1.Delete:
+		old, _, ok := candidate(req.OldObject.Raw, req.Name, req.Namespace, owner, true)
+		if !ok || !h.currentOwner(ctx, owner, "") || !exactDeleteOptions(req.Options.Raw, old) {
+			return deny
+		}
+		current, getErr := client.Get(ctx, old.Name, meta.GetOptions{})
+		if getErr != nil || !sameAPIObject(current, old) {
 			return deny
 		}
 	default:
 		return deny
 	}
 	return admission.Allowed("exact node probe Lease validated")
+}
+
+func candidate(raw []byte, name, namespace string, owner Owner, stored bool) (*coordination.Lease, Key, bool) {
+	var lease coordination.Lease
+	if json.Unmarshal(raw, &lease) != nil || lease.APIVersion != coordination.SchemeGroupVersion.String() || lease.Kind != "Lease" ||
+		lease.Name != name || lease.Namespace != namespace {
+		return nil, Key{}, false
+	}
+	key, err := Decode(&lease)
+	if err != nil || stored && !MatchesStored(&lease, key, owner) || !stored && !MatchesCandidate(&lease, key, owner) {
+		return nil, Key{}, false
+	}
+	return &lease, key, true
+}
+
+func exactDeleteOptions(raw []byte, lease *coordination.Lease) bool {
+	var options meta.DeleteOptions
+	return lease != nil && json.Unmarshal(raw, &options) == nil && options.Preconditions != nil &&
+		options.Preconditions.UID != nil && *options.Preconditions.UID == lease.UID &&
+		options.Preconditions.ResourceVersion != nil && *options.Preconditions.ResourceVersion == lease.ResourceVersion &&
+		options.GracePeriodSeconds == nil && options.PropagationPolicy == nil && len(options.DryRun) == 0 &&
+		(options.TypeMeta == meta.TypeMeta{} || options.TypeMeta == (meta.TypeMeta{APIVersion: "v1", Kind: "DeleteOptions"}))
 }
 
 func (h *Handler) matches(req admission.Request) bool {
@@ -127,9 +157,13 @@ func (h *Handler) currentAuthority(ctx context.Context, key Key, owner Owner) bo
 	if err != nil || !matchesProbe(probe, key) {
 		return false
 	}
-	node, err := h.clients.CoreV1().Nodes().Get(ctx, key.NodeName, meta.GetOptions{})
-	if err != nil || node == nil || node.DeletionTimestamp != nil || string(node.UID) != key.NodeUID ||
-		node.Labels["storage.gpustack.ai/node-public-id"] != key.NodePublicID || owner.NodeName != key.NodeName || owner.NodeUID != key.NodeUID {
+	return owner.NodeName == key.NodeName && owner.NodeUID == key.NodeUID && h.currentOwner(ctx, owner, key.NodePublicID)
+}
+
+func (h *Handler) currentOwner(ctx context.Context, owner Owner, nodePublicID string) bool {
+	node, err := h.clients.CoreV1().Nodes().Get(ctx, owner.NodeName, meta.GetOptions{})
+	if err != nil || node == nil || node.DeletionTimestamp != nil || string(node.UID) != owner.NodeUID ||
+		(nodePublicID != "" && node.Labels["storage.gpustack.ai/node-public-id"] != nodePublicID) {
 		return false
 	}
 	pod, err := h.clients.CoreV1().Pods(owner.Namespace).Get(ctx, owner.PodName, meta.GetOptions{})

@@ -15,6 +15,8 @@ import (
 
 const cleanupReserve = 2 * time.Second
 
+const pvcNameTemplate = "${pvc.metadata.name}"
+
 // ErrMountNamespaceTainted means a mount may still exist and the process must
 // terminate so the private container mount namespace is destroyed.
 var ErrMountNamespaceTainted = errors.New("node probe mount namespace tainted")
@@ -213,18 +215,30 @@ func mountInput(endpoint Endpoint) (string, string, error) {
 	share := endpoint.Share
 	if endpoint.SubDirectory != nil {
 		subdir := *endpoint.SubDirectory
-		// A template is not a concrete directory until a PVC/PV binding exists.
-		// This cluster-wide probe has no such binding and must stay unavailable
-		// instead of testing the export root or a literal template string.
-		if path.IsAbs(subdir) || path.Clean(subdir) != subdir || subdir == "." || strings.Contains(subdir, "${") {
+		if path.IsAbs(subdir) || path.Clean(subdir) != subdir || subdir == "." {
 			return "", "", errUnavailable
 		}
-		for _, component := range strings.Split(subdir, "/") {
+		components := strings.Split(subdir, "/")
+		for index, component := range components {
 			if component == "" || component == "." || component == ".." {
 				return "", "", errUnavailable
 			}
+			if strings.Contains(component, "${") && (component != pvcNameTemplate || index != len(components)-1) {
+				return "", "", errUnavailable
+			}
 		}
-		share = path.Join(share, subdir)
+		if components[len(components)-1] == pvcNameTemplate {
+			// Backend projection appends the future PVC name as the final path
+			// component. A cluster-wide pre-PVC probe has no leaf identity, so it
+			// mounts and reads the exact non-empty provisioning parent instead of
+			// guessing a leaf or treating the template literally. The original
+			// raw template remains bound by the endpoint fingerprint and Lease.
+			if len(components) == 1 {
+				return "", "", errUnavailable
+			}
+			components = components[:len(components)-1]
+		}
+		share = path.Join(share, path.Join(components...))
 	}
 	return endpoint.Server + ":" + share, strings.Join(options, ","), nil
 }

@@ -158,6 +158,22 @@ func TestMountExecutorMountsAndReadsExactConcreteSubdirectory(t *testing.T) {
 	}
 }
 
+func TestMountExecutorReadsExactProvisioningParentForProjectedPVCLeaf(t *testing.T) {
+	fixture := &processFixture{inspector: new(mutableInspector)}
+	executor := testMountExecutor(t, fixture)
+	subdir := "tenant-a/principal-a/${pvc.metadata.name}"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	outcome, err := executor.Check(ctx, Endpoint{Server: "nfs.example", Share: "/exports", SubDirectory: &subdir})
+	if err != nil || outcome != Success {
+		t.Fatalf("outcome=%q err=%v", outcome, err)
+	}
+	if len(fixture.calls) < 2 || len(fixture.calls[0].args) != 7 ||
+		fixture.calls[0].args[5] != "nfs.example:/exports/tenant-a/principal-a" || fixture.calls[1].name != "/usr/bin/find" {
+		t.Fatalf("did not mount/read exact provisioning parent: %#v", fixture.calls)
+	}
+}
+
 func TestMountExecutorRejectsUnsafeInputBeforeSideEffects(t *testing.T) {
 	for _, endpoint := range []Endpoint{
 		{Server: "nfs", Share: "relative"},
@@ -166,6 +182,9 @@ func TestMountExecutorRejectsUnsafeInputBeforeSideEffects(t *testing.T) {
 		{Server: "nfs", Share: "/exports", SubDirectory: stringPointer("/absolute")},
 		{Server: "nfs", Share: "/exports", SubDirectory: stringPointer("tenant/../escape")},
 		{Server: "nfs", Share: "/exports", SubDirectory: stringPointer("${pvc.metadata.name}")},
+		{Server: "nfs", Share: "/exports", SubDirectory: stringPointer("tenant/${pvc.metadata.name}/child")},
+		{Server: "nfs", Share: "/exports", SubDirectory: stringPointer("tenant/${pvc.metadata.namespace}")},
+		{Server: "nfs", Share: "/exports", SubDirectory: stringPointer("tenant/${pvc.metadata.name}/${pvc.metadata.name}")},
 	} {
 		fixture := &processFixture{inspector: new(mutableInspector)}
 		executor := testMountExecutor(t, fixture)

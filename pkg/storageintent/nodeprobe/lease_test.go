@@ -2,10 +2,12 @@ package nodeprobe
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	coordination "k8s.io/api/coordination/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -58,27 +60,32 @@ func TestLeaseGuardOwnsDeterministicImmutableFenceThroughCallback(t *testing.T) 
 		})
 		requireCondition(t, result, Published)
 	}
-	lease, err := client.CoordinationV1().Leases("release-a").Get(context.Background(), name, meta.GetOptions{})
-	if err != nil || lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != "storage-probe/pod-uid-a" ||
-		len(lease.OwnerReferences) != 1 || string(lease.OwnerReferences[0].UID) != "pod-uid-a" || called != 2 {
-		t.Fatalf("lease=%#v called=%d err=%v", lease, called, err)
+	if _, err := client.CoordinationV1().Leases("release-a").Get(context.Background(), name, meta.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("released Lease remained: %v", err)
 	}
-	creates, updates := 0, 0
+	creates, deletes, updates := 0, 0, 0
 	for _, action := range client.Actions() {
 		if action.GetVerb() == "create" {
 			creates++
 		}
+		if action.GetVerb() == "delete" {
+			deletes++
+			options := action.(clienttesting.DeleteAction).GetDeleteOptions()
+			if options.Preconditions == nil || options.Preconditions.UID == nil ||
+				*options.Preconditions.UID != "lease-uid" || options.Preconditions.ResourceVersion == nil ||
+				*options.Preconditions.ResourceVersion != "lease-rv" {
+				t.Fatalf("delete omitted exact UID/RV preconditions: %#v", options)
+			}
+		}
 		if action.GetVerb() == "update" {
 			updates++
 		}
-		if action.GetVerb() != "create" && action.GetVerb() != "get" && action.GetVerb() != "update" {
+		if action.GetVerb() != "create" && action.GetVerb() != "get" && action.GetVerb() != "delete" {
 			t.Fatalf("unexpected Lease action %s", action.GetVerb())
 		}
 	}
-	if creates != 2 || updates != 1 {
-		// The second idempotent acquisition races CREATE then resolves the exact
-		// AlreadyExists object and renews only that Pod-owned Lease.
-		t.Fatalf("create attempts=%d updates=%d", creates, updates)
+	if creates != 2 || deletes != 2 || updates != 0 || called != 2 {
+		t.Fatalf("create attempts=%d deletes=%d updates=%d called=%d", creates, deletes, updates, called)
 	}
 }
 
@@ -86,7 +93,13 @@ func TestLeaseGuardRejectsReplacementPodAndChangedFence(t *testing.T) {
 	client := fencedClient()
 	key := completeTargetKey()
 	owner := &LeaseGuard{Clients: client, Identity: guardIdentity("pod-uid-a")}
-	requireCondition(t, owner.WithTarget(context.Background(), key, func(context.Context) Result { return Result{Published} }), Published)
+	name, err := FenceName(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = owner.acquire(context.Background(), name, key); err != nil {
+		t.Fatal(err)
+	}
 
 	called := false
 	replacement := &LeaseGuard{Clients: client, Identity: guardIdentity("pod-uid-b")}
@@ -98,20 +111,73 @@ func TestLeaseGuardRejectsReplacementPodAndChangedFence(t *testing.T) {
 		t.Fatal("replacement Pod entered an old Pod's fence")
 	}
 
-	name, _ := FenceName(key)
-	result := owner.WithTarget(context.Background(), key, func(context.Context) Result {
-		lease, err := client.CoordinationV1().Leases("release-a").Get(context.Background(), name, meta.GetOptions{})
+	secondClient := fencedClient()
+	secondOwner := &LeaseGuard{Clients: secondClient, Identity: guardIdentity("pod-uid-a")}
+	result := secondOwner.WithTarget(context.Background(), key, func(context.Context) Result {
+		lease, err := secondClient.CoordinationV1().Leases("release-a").Get(context.Background(), name, meta.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		lease.ResourceVersion = "changed-rv"
 		gvr := schema.GroupVersionResource{Group: "coordination.k8s.io", Version: "v1", Resource: "leases"}
-		if err = client.Tracker().Update(gvr, lease, "release-a"); err != nil {
+		if err = secondClient.Tracker().Update(gvr, lease, "release-a"); err != nil {
 			t.Fatal(err)
 		}
 		return Result{Published}
 	})
 	requireCondition(t, result, Unavailable)
+}
+
+func TestLeaseGuardRetriesExactCleanupBeforeAnotherInterval(t *testing.T) {
+	client := fencedClient()
+	deletes := 0
+	client.PrependReactor("delete", "leases", func(clienttesting.Action) (bool, runtime.Object, error) {
+		deletes++
+		if deletes <= 2 {
+			return true, nil, errors.New("temporary delete failure")
+		}
+		return false, nil, nil
+	})
+	guard := &LeaseGuard{Clients: client, Identity: guardIdentity("pod-uid-a")}
+	first := completeTargetKey()
+	requireCondition(t, guard.WithTarget(context.Background(), first, func(context.Context) Result {
+		return Result{Published}
+	}), Unavailable)
+
+	second := first
+	second.IntervalStartedAt = "2026-09-07T12:01:00Z"
+	called := false
+	requireCondition(t, guard.WithTarget(context.Background(), second, func(context.Context) Result {
+		called = true
+		return Result{Published}
+	}), Unavailable)
+	if called {
+		t.Fatal("new interval ran while exact Lease cleanup remained unproved")
+	}
+	requireCondition(t, guard.WithTarget(context.Background(), second, func(context.Context) Result {
+		called = true
+		return Result{Published}
+	}), Published)
+	if !called || deletes != 4 {
+		t.Fatalf("called=%v delete attempts=%d", called, deletes)
+	}
+	for _, key := range []TargetKey{first, second} {
+		name, _ := FenceName(key)
+		if _, err := client.CoordinationV1().Leases("release-a").Get(context.Background(), name, meta.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("released Lease %s remained: %v", name, err)
+		}
+	}
+}
+
+func TestLeaseGuardPreservesFatalMountNamespaceCondition(t *testing.T) {
+	client := fencedClient()
+	client.PrependReactor("delete", "leases", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("delete failed")
+	})
+	guard := &LeaseGuard{Clients: client, Identity: guardIdentity("pod-uid-a")}
+	requireCondition(t, guard.WithTarget(context.Background(), completeTargetKey(), func(context.Context) Result {
+		return Result{NamespaceTainted}
+	}), NamespaceTainted)
 }
 
 func TestFenceNameBindsCompleteTargetKey(t *testing.T) {

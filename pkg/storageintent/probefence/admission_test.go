@@ -12,6 +12,7 @@ import (
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apiserver/pkg/authentication/serviceaccount"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
@@ -97,6 +98,21 @@ func leaseRequest(t *testing.T, operation admissionv1.Operation, old, next *coor
 	return req
 }
 
+func leaseDeleteRequest(t *testing.T, old *coordination.Lease) admission.Request {
+	t.Helper()
+	req := leaseRequest(t, admissionv1.Delete, old, old)
+	req.Object.Raw = nil
+	options := meta.DeleteOptions{Preconditions: &meta.Preconditions{
+		UID: pointerUID(old.UID), ResourceVersion: pointer(old.ResourceVersion),
+	}}
+	var err error
+	req.Options.Raw, err = json.Marshal(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return req
+}
+
 func TestAdmissionAllowsOnlyExactCreateAndRenewal(t *testing.T) {
 	handler, clients, lease := admissionFixture(t)
 	decoded, err := Decode(lease)
@@ -127,6 +143,28 @@ func TestAdmissionAllowsOnlyExactCreateAndRenewal(t *testing.T) {
 	next.Spec.RenewTime = &meta.MicroTime{Time: lease.Spec.RenewTime.Add(time.Second)}
 	if response := handler.Handle(context.Background(), leaseRequest(t, admissionv1.Update, lease, next)); !response.Allowed {
 		t.Fatal("exact renewal denied", response.Result)
+	}
+	if response := handler.Handle(context.Background(), leaseDeleteRequest(t, lease)); !response.Allowed {
+		t.Fatal("exact delete denied", response.Result)
+	}
+}
+
+func TestAdmissionAllowsExactHolderCleanupAfterProbeAuthorityRotates(t *testing.T) {
+	handler, clients, lease := admissionFixture(t)
+	lease.UID, lease.ResourceVersion = "lease-uid", "lease-rv"
+	if _, err := clients.CoordinationV1().Leases("release-a").Create(context.Background(), lease, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := clients.StorageIntentV1alpha1().NFSReachabilityProbes().Get(context.Background(), "probe-a", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Generation++
+	if _, err = clients.StorageIntentV1alpha1().NFSReachabilityProbes().Update(context.Background(), probe, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if response := handler.Handle(context.Background(), leaseDeleteRequest(t, lease)); !response.Allowed {
+		t.Fatal("authority rotation stranded exact holder Lease", response.Result)
 	}
 }
 
@@ -213,4 +251,61 @@ func TestAdmissionRejectsNonRenewalAndStaleCurrentLease(t *testing.T) {
 	}
 }
 
+func TestAdmissionRejectsInexactLeaseDelete(t *testing.T) {
+	for _, scenario := range []string{
+		"missing preconditions", "wrong UID precondition", "wrong resourceVersion precondition", "dry run", "propagation policy",
+		"foreign identity", "stale current", "owner gone",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			handler, clients, lease := admissionFixture(t)
+			lease.UID, lease.ResourceVersion = "lease-uid", "lease-rv"
+			if _, err := clients.CoordinationV1().Leases("release-a").Create(context.Background(), lease, meta.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			req := leaseDeleteRequest(t, lease)
+			switch scenario {
+			case "missing preconditions":
+				req.Options.Raw, _ = json.Marshal(meta.DeleteOptions{})
+			case "wrong UID precondition":
+				req.Options.Raw, _ = json.Marshal(meta.DeleteOptions{Preconditions: &meta.Preconditions{
+					UID: pointerUID("foreign"), ResourceVersion: pointer(lease.ResourceVersion),
+				}})
+			case "wrong resourceVersion precondition":
+				req.Options.Raw, _ = json.Marshal(meta.DeleteOptions{Preconditions: &meta.Preconditions{
+					UID: pointerUID(lease.UID), ResourceVersion: pointer("foreign"),
+				}})
+			case "dry run":
+				req.Options.Raw, _ = json.Marshal(meta.DeleteOptions{Preconditions: &meta.Preconditions{
+					UID: pointerUID(lease.UID), ResourceVersion: pointer(lease.ResourceVersion),
+				}, DryRun: []string{meta.DryRunAll}})
+			case "propagation policy":
+				policy := meta.DeletePropagationBackground
+				req.Options.Raw, _ = json.Marshal(meta.DeleteOptions{Preconditions: &meta.Preconditions{
+					UID: pointerUID(lease.UID), ResourceVersion: pointer(lease.ResourceVersion),
+				}, PropagationPolicy: &policy})
+			case "foreign identity":
+				req.UserInfo.Username = "admin"
+			case "stale current":
+				current, err := clients.CoordinationV1().Leases("release-a").Get(context.Background(), lease.Name, meta.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				current.ResourceVersion = "new-rv"
+				if _, err = clients.CoordinationV1().Leases("release-a").Update(context.Background(), current, meta.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			case "owner gone":
+				if err := clients.CoreV1().Pods("release-a").Delete(context.Background(), "probe-pod", meta.DeleteOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if response := handler.Handle(context.Background(), req); response.Allowed {
+				t.Fatal("inexact probe Lease delete admitted")
+			}
+		})
+	}
+}
+
 func pointer(value string) *string { return &value }
+
+func pointerUID(value types.UID) *types.UID { return &value }
