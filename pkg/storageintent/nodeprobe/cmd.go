@@ -19,6 +19,14 @@ type options struct {
 	namespace, podName, podUID, nodeName, root string
 }
 
+type processSupervisor interface {
+	Run(context.Context, func(string, Result)) error
+}
+
+type startupReconciler interface {
+	Reconcile(context.Context) error
+}
+
 // NewCommand returns the independently credentialed node-local NFS probe.
 func NewCommand() *cobra.Command {
 	o := &options{root: "/run/gpustack/storage-probe"}
@@ -62,23 +70,43 @@ func (o *options) run(ctx context.Context) error {
 		ReleaseNamespace: o.namespace, PodName: o.podName, PodUID: o.podUID, NodeName: o.nodeName,
 		NodeUID: string(node.UID), ServiceAccountName: pod.Spec.ServiceAccountName,
 	}
-	executor, err := NewMountExecutor(o.root)
-	if err != nil {
-		return err
-	}
 	guard := &LeaseGuard{Clients: clients, Identity: identity}
-	deps := Dependencies{
-		Clients: clients, PVT: WorkerPVTReader{Client: clients.WorkerV1()}, Executor: executor,
-		Guard: guard, Clock: SystemClock{},
-	}
-	supervisor, err := NewSupervisor(identity, deps)
-	if err != nil {
-		return err
-	}
-	klog.InfoS("starting node-local NFS probe", "namespace", o.namespace, "node", o.nodeName)
-	err = supervisor.Run(ctx, func(probe string, result Result) {
+	return startProbeProcess(ctx, guard, func() (processSupervisor, error) {
+		executor, executorErr := NewMountExecutor(o.root)
+		if executorErr != nil {
+			return nil, executorErr
+		}
+		deps := Dependencies{
+			Clients: clients, PVT: WorkerPVTReader{Client: clients.WorkerV1()}, Executor: executor,
+			Guard: guard, Clock: SystemClock{},
+		}
+		supervisor, supervisorErr := NewSupervisor(identity, deps)
+		if supervisorErr == nil {
+			klog.InfoS("starting node-local NFS probe", "namespace", o.namespace, "node", o.nodeName)
+		}
+		return supervisor, supervisorErr
+	}, func(probe string, result Result) {
 		klog.V(2).InfoS("node-local NFS probe interval", "probe", probe, "condition", result.Condition)
 	})
+}
+
+func startProbeProcess(
+	ctx context.Context,
+	guard startupReconciler,
+	build func() (processSupervisor, error),
+	report func(string, Result),
+) error {
+	if guard == nil || build == nil || guard.Reconcile(ctx) != nil {
+		return ErrFenceLifecycleBlocked
+	}
+	supervisor, err := build()
+	if err != nil {
+		return err
+	}
+	if supervisor == nil {
+		return errUnavailable
+	}
+	err = supervisor.Run(ctx, report)
 	if errors.Is(err, context.Canceled) {
 		return nil
 	}

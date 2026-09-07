@@ -48,11 +48,22 @@ func FenceName(key TargetKey) (string, error) {
 	return name, nil
 }
 
+// Reconcile proves that every persisted probe fence is either still owned by a
+// live other Pod or has been exactly removed. Production calls it synchronously
+// before constructing the Supervisor; WithTarget retains the same once gate as
+// a defensive invariant for non-command callers.
+func (g *LeaseGuard) Reconcile(ctx context.Context) error {
+	if g == nil || g.Clients == nil || ctx.Err() != nil || !g.validIdentity() || !g.processReady(ctx) {
+		return ErrFenceLifecycleBlocked
+	}
+	return nil
+}
+
 func (g *LeaseGuard) WithTarget(ctx context.Context, key TargetKey, fn func(context.Context) Result) Result {
 	if g == nil || g.Clients == nil || fn == nil || ctx.Err() != nil || !g.validIdentity() {
 		return Result{Unavailable}
 	}
-	if !g.processReady(ctx) {
+	if g.Reconcile(ctx) != nil {
 		return Result{FenceLifecycleBlocked}
 	}
 	name, err := FenceName(key)
