@@ -4,9 +4,13 @@ import (
 	"testing"
 	"time"
 
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+
 	fixture "gpustack.ai/gpustack/internal/storageplacementtest"
 	"gpustack.ai/gpustack/pkg/manager"
 	"gpustack.ai/gpustack/pkg/storageintent/placementadmission"
+	"gpustack.ai/gpustack/pkg/storageintent/terminaladmission"
 )
 
 func TestStoragePlacementDefaultOffAndRequiredComposition(t *testing.T) {
@@ -27,7 +31,9 @@ func TestStoragePlacementDefaultOffAndRequiredComposition(t *testing.T) {
 			Namespace: "backend",
 			Name:      "publisher",
 		},
-		Instances: func() []string { return []string{"instance"} },
+		ReceiptServiceAccount: terminaladmission.ServiceAccount{Namespace: "release", Name: "unmounter"},
+		TerminalClient:        dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
+		Instances:             func() []string { return []string{"instance"} },
 	}
 	m := &manager.Config{
 		LoopbackKubeClient:   f.Clients,
@@ -43,7 +49,7 @@ func TestStoragePlacementDefaultOffAndRequiredComposition(t *testing.T) {
 		},
 	}
 	s, err := newStoragePlacementRuntime(c, m)
-	if err != nil || s == nil || s.gate == nil || s.ack == nil || s.leases == nil || s.pods == nil || s.snapshots == nil {
+	if err != nil || s == nil || s.gate == nil || s.ack == nil || s.leases == nil || s.pods == nil || s.snapshots == nil || s.terminals == nil {
 		t.Fatal("incomplete composition", err)
 	}
 	m.PodUIDLeaderIdentity = nil

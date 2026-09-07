@@ -6,11 +6,14 @@ import (
 	"sync"
 	"time"
 
+	"k8s.io/client-go/dynamic"
+
 	"gpustack.ai/gpustack/pkg/manager"
 	"gpustack.ai/gpustack/pkg/storageintent/placementadmission"
 	"gpustack.ai/gpustack/pkg/storageintent/placementlease"
 	"gpustack.ai/gpustack/pkg/storageintent/placementread"
 	"gpustack.ai/gpustack/pkg/storageintent/podplacement"
+	"gpustack.ai/gpustack/pkg/storageintent/terminaladmission"
 	"gpustack.ai/gpustack/pkg/worker/controllers"
 	workercontroller "gpustack.ai/gpustack/pkg/worker/controllers/worker"
 	"gpustack.ai/gpustack/pkg/worker/extensionapis"
@@ -25,6 +28,8 @@ type StoragePlacementConfig struct {
 	Enabled               bool
 	Backend               placementread.BackendReader
 	BackendServiceAccount placementadmission.ServiceAccount
+	ReceiptServiceAccount terminaladmission.ServiceAccount
+	TerminalClient        dynamic.Interface
 	Instances             func() []string
 }
 
@@ -37,6 +42,7 @@ type storagePlacementRuntime struct {
 	leases    *placementlease.Handler
 	pods      *podplacement.Handler
 	snapshots *placementadmission.Handler
+	terminals *terminaladmission.Handler
 	instances func() []string
 	podUID    string
 }
@@ -115,7 +121,42 @@ func newStoragePlacementRuntime(c *StoragePlacementConfig, m *manager.Config) (*
 	if err != nil {
 		return nil, err
 	}
-	return &storagePlacementRuntime{reader, leader, fence, gate, ack, leases, pods, snapshots, c.Instances, i.PodUID}, nil
+	carrierClient := c.TerminalClient
+	if carrierClient == nil {
+		if m.LoopbackKubeHTTPClient == nil {
+			return nil, errors.New("storage terminal carrier client unavailable")
+		}
+		carrierClient, err = dynamic.NewForConfigAndClient(&m.LoopbackKubeRestConfig, m.LoopbackKubeHTTPClient)
+		if err != nil {
+			return nil, err
+		}
+	}
+	terminals, err := terminaladmission.NewHandler(terminaladmission.Config{
+		Enabled:          true,
+		ReleaseNamespace: i.Namespace,
+		BackendServiceAccount: terminaladmission.ServiceAccount{
+			Namespace: c.BackendServiceAccount.Namespace,
+			Name:      c.BackendServiceAccount.Name,
+		},
+		ReceiptServiceAccount: c.ReceiptServiceAccount,
+		OperatorServiceAccount: terminaladmission.ServiceAccount{
+			Namespace: i.Namespace,
+			Name:      i.ServiceAccountName,
+		},
+	}, terminaladmission.Dependencies{
+		Clients:  m.LoopbackKubeClient,
+		Carriers: carrierClient,
+		Backend:  c.Backend,
+		Fence:    fence,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &storagePlacementRuntime{
+		reader: reader, leader: leader, fence: fence, gate: gate, ack: ack,
+		leases: leases, pods: pods, snapshots: snapshots, terminals: terminals,
+		instances: c.Instances, podUID: i.PodUID,
+	}, nil
 }
 
 // wire connects the actual singleton reconciler and APIService handler before
@@ -136,6 +177,7 @@ func (s *storagePlacementRuntime) wire(w *Worker) error {
 	mu.Handle(placementlease.WebhookPath, s.leases.HTTPWebhook())
 	mu.Handle(podplacement.WebhookPath, s.pods.HTTPWebhook())
 	mu.Handle(placementadmission.WebhookPath, s.snapshots.HTTPWebhook())
+	mu.Handle(terminaladmission.WebhookPath, s.terminals.HTTPWebhook())
 	return nil
 }
 

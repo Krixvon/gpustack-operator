@@ -1,0 +1,427 @@
+package terminaladmission
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	admissionv1 "k8s.io/api/admission/v1"
+	auth "k8s.io/api/authentication/v1"
+	coordination "k8s.io/api/coordination/v1"
+	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apiserver/pkg/authentication/serviceaccount"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+
+	storage "gpustack.ai/gpustack/api/storageintent/v1alpha1"
+	workerv1 "gpustack.ai/gpustack/api/worker/v1"
+	workerv1alpha1 "gpustack.ai/gpustack/api/worker/v1alpha1"
+	kubefake "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/fake"
+	"gpustack.ai/gpustack/pkg/storageintent/placementadmission"
+	"gpustack.ai/gpustack/pkg/storageintent/placementname"
+)
+
+type backendFixture struct {
+	state placementadmission.PublicationReadback
+	err   error
+}
+
+func (f *backendFixture) ReadPublication(_ context.Context, _ string) (placementadmission.PublicationReadback, error) {
+	return f.state, f.err
+}
+
+type fenceFixture struct {
+	state placementadmission.PublisherFenceReadback
+	err   error
+}
+
+func (f *fenceFixture) ReadPublisherFence(_ context.Context, _ string) (placementadmission.PublisherFenceReadback, error) {
+	return f.state, f.err
+}
+
+type fixture struct {
+	h        *Handler
+	clients  *kubefake.Clientset
+	carriers *dynamicfake.FakeDynamicClient
+	backend  *backendFixture
+	fence    *fenceFixture
+	binding  storage.NFSTerminalBinding
+	name     string
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	instanceID := "ins_A"
+	leaseName, err := placementname.CanonicalName(instanceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := "backend-publisher/" + instanceID
+	duration := int32(30)
+	renewed := meta.NewMicroTime(time.Now().UTC())
+	lease := &coordination.Lease{
+		ObjectMeta: meta.ObjectMeta{
+			Namespace: "release", Name: leaseName, UID: "lease-uid", ResourceVersion: "10",
+			Annotations: map[string]string{"storage.gpustack.ai/fence-epoch": "7"},
+		},
+		Spec: coordination.LeaseSpec{HolderIdentity: &holder, LeaseDurationSeconds: &duration, RenewTime: &renewed},
+	}
+	candidateRevision := int64(2)
+	candidateDigest := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	priorDigest := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	snapshot := &storage.NFSPlacementSnapshot{
+		ObjectMeta: meta.ObjectMeta{Namespace: "release", Name: leaseName, UID: "snapshot-uid", ResourceVersion: "11"},
+		Spec: storage.NFSPlacementSnapshotSpec{
+			ContractVersion: 1, InstancePublicID: instanceID, PublicationGeneration: 2, Phase: "Pending", PlacementRevision: 1,
+			RelationshipPublicID: "relationship-a", CandidatePlacementRevision: &candidateRevision, CandidateDigest: &candidateDigest,
+		},
+	}
+	stop := true
+	instance := &workerv1alpha1.Instance{
+		ObjectMeta: meta.ObjectMeta{Namespace: "workload", Name: "raw-instance", UID: "instance-uid", ResourceVersion: "20"},
+		Spec: workerv1alpha1.InstanceSpec{Stop: &stop, Volume: workerv1alpha1.InstanceVolume{
+			Persistent: &core.LocalObjectReference{Name: "pv-a"},
+		}},
+		Status: workerv1alpha1.InstanceStatus{Phase: "Stopped", NodeName: "node-a"},
+	}
+	pv := &workerv1.InstancePersistentVolume{ObjectMeta: meta.ObjectMeta{
+		Namespace: "workload", Name: "pv-a", UID: "pv-uid", ResourceVersion: "21",
+	}}
+	node := &core.Node{ObjectMeta: meta.ObjectMeta{
+		Name: "node-a", UID: "node-uid", ResourceVersion: "22", Labels: map[string]string{identityLabel: "node-public-a"},
+	}}
+	clients := kubefake.NewSimpleClientset(lease, snapshot, instance, pv, node)
+	carriers := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	binding := storage.NFSTerminalBinding{
+		ContractVersion: 1, PublicationGeneration: 2, LeaseUID: "lease-uid", LeaseResourceVersion: "10", FenceEpoch: 7,
+		HolderIdentity: holder, InstancePublicID: instanceID, InstanceUID: "instance-uid", RelationshipPublicID: "relationship-a",
+		PVUID: "pv-uid", OwnerPodUIDs: []string{}, NodePublicID: "node-public-a", NodeUID: "node-uid",
+	}
+	backend := &backendFixture{state: placementadmission.PublicationReadback{
+		InstancePublicID: instanceID, RelationshipPublicID: "relationship-a", ReservationState: "current", PublicationGeneration: 2,
+		Pending: &placementadmission.PendingRecord{PriorRevision: 1, PriorDigest: priorDigest, CandidateRevision: 2, CandidateDigest: candidateDigest},
+		Committed: &placementadmission.CommittedRecord{Spec: storage.NFSPlacementSnapshotSpec{
+			ContractVersion: 1, InstancePublicID: instanceID, RelationshipPublicID: "relationship-a", PublicationGeneration: 1,
+			Phase: "Active", PlacementRevision: 1, PodBinding: &storage.NFSPodBinding{Namespace: "workload"},
+			EligibleNodes: []storage.NFSEligibleNode{{
+				PublicID: "node-public-a", Name: "node-a", UID: "node-uid", IdentityLabelValue: "node-public-a",
+			}},
+		}, CandidateDigest: priorDigest},
+	}}
+	fence := &fenceFixture{state: placementadmission.PublisherFenceReadback{
+		Lease: lease.DeepCopy(), Request: placementadmission.DrainTuple{
+			LeaseUID: "lease-uid", BackendHolderIdentity: holder, FenceEpoch: 7, TargetGeneration: 2,
+		},
+	}}
+	h, err := NewHandler(Config{
+		Enabled: true, ReleaseNamespace: "release",
+		BackendServiceAccount:  ServiceAccount{Namespace: "backend", Name: "publisher"},
+		ReceiptServiceAccount:  ServiceAccount{Namespace: "release", Name: "unmounter"},
+		OperatorServiceAccount: ServiceAccount{Namespace: "release", Name: "operator"},
+	}, Dependencies{Clients: clients, Carriers: carriers, Backend: backend, Fence: fence})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &fixture{
+		h: h, clients: clients, carriers: carriers, backend: backend, fence: fence,
+		binding: binding, name: carrierName(instanceID, 7),
+	}
+}
+
+func bindingMap(binding storage.NFSTerminalBinding) map[string]any {
+	ownerPodUIDs := make([]any, len(binding.OwnerPodUIDs))
+	for index, uid := range binding.OwnerPodUIDs {
+		ownerPodUIDs[index] = uid
+	}
+	return map[string]any{
+		"contractVersion": int64(binding.ContractVersion), "publicationGeneration": binding.PublicationGeneration,
+		"leaseUID": binding.LeaseUID, "leaseResourceVersion": binding.LeaseResourceVersion, "fenceEpoch": binding.FenceEpoch,
+		"holderIdentity": binding.HolderIdentity, "instancePublicID": binding.InstancePublicID, "instanceUID": binding.InstanceUID,
+		"relationshipPublicID": binding.RelationshipPublicID, "pvUID": binding.PVUID, "ownerPodUIDs": ownerPodUIDs,
+		"nodePublicID": binding.NodePublicID, "nodeUID": binding.NodeUID,
+	}
+}
+
+func objectMap(kind, namespace, name string, binding storage.NFSTerminalBinding) map[string]any {
+	return map[string]any{
+		"apiVersion": storage.GroupVersion.String(), "kind": kind,
+		"metadata": map[string]any{"namespace": namespace, "name": name}, "spec": bindingMap(binding),
+	}
+}
+
+func request(t *testing.T, kind string, object map[string]any) admission.Request {
+	t.Helper()
+	resource := intentResource
+	username := "system:serviceaccount:backend:publisher"
+	if kind == receiptKind {
+		resource, username = receiptResource, "system:serviceaccount:release:unmounter"
+	}
+	raw, err := json.Marshal(object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
+		Name: object["metadata"].(map[string]any)["name"].(string), Namespace: "release", Operation: admissionv1.Create,
+		Kind:     meta.GroupVersionKind{Group: storage.GroupName, Version: "v1alpha1", Kind: kind},
+		Resource: meta.GroupVersionResource{Group: storage.GroupName, Version: "v1alpha1", Resource: resource},
+		UserInfo: auth.UserInfo{Username: username}, Object: runtime.RawExtension{Raw: raw},
+	}}
+}
+
+func addNodeIdentity(req *admission.Request, name, uid string) {
+	req.UserInfo.Extra = map[string]auth.ExtraValue{
+		serviceaccount.NodeNameKey: {name}, serviceaccount.NodeUIDKey: {uid},
+	}
+}
+
+func storeIntent(t *testing.T, f *fixture) map[string]any {
+	t.Helper()
+	object := objectMap(intentKind, "release", f.name, f.binding)
+	value := &unstructured.Unstructured{Object: object}
+	value.SetUID(types.UID("intent-uid"))
+	value.SetResourceVersion("30")
+	if _, err := f.carriers.Resource(intentGVR).Namespace("release").Create(context.Background(), value, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return object
+}
+
+func storeReceipt(t *testing.T, f *fixture) {
+	t.Helper()
+	object := objectMap(receiptKind, "release", f.name, f.binding)
+	object["spec"].(map[string]any)["intentUID"] = "intent-uid"
+	value := &unstructured.Unstructured{Object: object}
+	value.SetUID(types.UID("receipt-uid"))
+	value.SetResourceVersion("31")
+	if _, err := f.carriers.Resource(receiptGVR).Namespace("release").Create(context.Background(), value, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHandleCurrentIntentAndNodeBoundReceipt(t *testing.T) {
+	f := newFixture(t)
+	intent := request(t, intentKind, objectMap(intentKind, "release", f.name, f.binding))
+	if response := f.h.Handle(context.Background(), intent); !response.Allowed {
+		t.Fatal("current Backend intent denied", response.Result)
+	}
+	storeIntent(t, f)
+	receiptObject := objectMap(receiptKind, "release", f.name, f.binding)
+	receiptObject["spec"].(map[string]any)["intentUID"] = "intent-uid"
+	receipt := request(t, receiptKind, receiptObject)
+	addNodeIdentity(&receipt, "node-a", "node-uid")
+	if response := f.h.Handle(context.Background(), receipt); !response.Allowed {
+		t.Fatal("current node-bound receipt denied", response.Result)
+	}
+}
+
+func TestCreateOnlyIdentityAndResponseLossBoundaries(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*testing.T, *fixture, *admission.Request)
+	}{
+		{"tenant intent", func(_ *testing.T, _ *fixture, req *admission.Request) { req.UserInfo.Username = "tenant" }},
+		{"intent update", func(_ *testing.T, _ *fixture, req *admission.Request) { req.Operation = admissionv1.Update }},
+		{"intent delete", func(_ *testing.T, _ *fixture, req *admission.Request) { req.Operation = admissionv1.Delete }},
+		{"response loss repeat", func(t *testing.T, f *fixture, _ *admission.Request) { storeIntent(t, f) }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			req := request(t, intentKind, objectMap(intentKind, "release", f.name, f.binding))
+			test.change(t, f, &req)
+			if response := f.h.Handle(context.Background(), req); response.Allowed {
+				t.Fatal("forbidden intent admitted")
+			}
+		})
+	}
+}
+
+func TestReceiptRequiresLiveIntentAndExactNodeToken(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*testing.T, *fixture, *admission.Request)
+	}{
+		{"missing intent", func(_ *testing.T, _ *fixture, _ *admission.Request) {}},
+		{"tenant", func(_ *testing.T, _ *fixture, req *admission.Request) { req.UserInfo.Username = "tenant" }},
+		{"runtime operator", func(_ *testing.T, _ *fixture, req *admission.Request) {
+			req.UserInfo.Username = "system:serviceaccount:release:operator"
+		}},
+		{"receipt update", func(_ *testing.T, _ *fixture, req *admission.Request) { req.Operation = admissionv1.Update }},
+		{"receipt delete", func(_ *testing.T, _ *fixture, req *admission.Request) { req.Operation = admissionv1.Delete }},
+		{"missing node token", func(_ *testing.T, _ *fixture, req *admission.Request) { req.UserInfo.Extra = nil }},
+		{"foreign node token", func(_ *testing.T, _ *fixture, req *admission.Request) { addNodeIdentity(req, "node-b", "node-uid") }},
+		{"stale intent uid", func(t *testing.T, _ *fixture, req *admission.Request) {
+			req.Object.Raw = replaceJSON(t, req.Object.Raw, "intent-uid", "old-intent")
+		}},
+		{"response loss repeat", func(t *testing.T, f *fixture, req *admission.Request) {
+			storeReceipt(t, f)
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			if test.name != "missing intent" {
+				storeIntent(t, f)
+			}
+			object := objectMap(receiptKind, "release", f.name, f.binding)
+			object["spec"].(map[string]any)["intentUID"] = "intent-uid"
+			req := request(t, receiptKind, object)
+			addNodeIdentity(&req, "node-a", "node-uid")
+			test.change(t, f, &req)
+			if response := f.h.Handle(context.Background(), req); response.Allowed {
+				t.Fatal("unverifiable receipt admitted")
+			}
+		})
+	}
+}
+
+func TestOnlyBackendMayDeleteWithExactUIDRVPreconditions(t *testing.T) {
+	for _, kind := range []string{intentKind, receiptKind} {
+		t.Run(kind, func(t *testing.T) {
+			f := newFixture(t)
+			storeIntent(t, f)
+			resource := intentGVR
+			if kind == receiptKind {
+				storeReceipt(t, f)
+				resource = receiptGVR
+			}
+			current, err := f.carriers.Resource(resource).Namespace("release").Get(context.Background(), f.name, meta.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			uid, rv := current.GetUID(), current.GetResourceVersion()
+			options, err := json.Marshal(meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := request(t, kind, objectMap(kind, "release", f.name, f.binding))
+			req.Operation = admissionv1.Delete
+			req.UserInfo.Username = "system:serviceaccount:backend:publisher"
+			req.Options.Raw = options
+			if response := f.h.Handle(context.Background(), req); !response.Allowed {
+				t.Fatal("preconditioned Backend cleanup denied")
+			}
+			for _, username := range []string{
+				"system:serviceaccount:release:unmounter", "system:serviceaccount:release:operator", "tenant",
+			} {
+				req.UserInfo.Username = username
+				if response := f.h.Handle(context.Background(), req); response.Allowed {
+					t.Fatal("non-Backend cleanup admitted", username)
+				}
+			}
+			req.UserInfo.Username = "system:serviceaccount:backend:publisher"
+			stale := "stale"
+			req.Options.Raw, _ = json.Marshal(meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &stale}})
+			if response := f.h.Handle(context.Background(), req); response.Allowed {
+				t.Fatal("stale cleanup precondition admitted")
+			}
+		})
+	}
+}
+
+func TestConfigurationCannotAssignRuntimeOperatorAsReceiptProducer(t *testing.T) {
+	config := Config{
+		Enabled: true, ReleaseNamespace: "release",
+		BackendServiceAccount:  ServiceAccount{Namespace: "backend", Name: "publisher"},
+		ReceiptServiceAccount:  ServiceAccount{Namespace: "release", Name: "operator"},
+		OperatorServiceAccount: ServiceAccount{Namespace: "release", Name: "operator"},
+	}
+	if _, err := NewHandler(config, Dependencies{}); err == nil {
+		t.Fatal("runtime operator accepted as receipt producer")
+	}
+}
+
+func TestEveryBindingIsLiveAndExact(t *testing.T) {
+	tests := []struct {
+		name string
+		key  string
+		bad  any
+	}{
+		{"publication", "publicationGeneration", 3},
+		{"lease uid", "leaseUID", "other"},
+		{"lease resource version", "leaseResourceVersion", "9"},
+		{"fence epoch", "fenceEpoch", 8},
+		{"holder", "holderIdentity", "backend-publisher/other"},
+		{"instance public", "instancePublicID", "other"},
+		{"instance uid", "instanceUID", "other"},
+		{"relationship", "relationshipPublicID", "other"},
+		{"pv uid", "pvUID", "other"},
+		{"owner pods", "ownerPodUIDs", []string{"pod-uid"}},
+		{"node public", "nodePublicID", "other"},
+		{"node uid", "nodeUID", "other"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			object := objectMap(intentKind, "release", f.name, f.binding)
+			object["spec"].(map[string]any)[test.key] = test.bad
+			req := request(t, intentKind, object)
+			if response := f.h.Handle(context.Background(), req); response.Allowed {
+				t.Fatal("mismatched binding admitted")
+			}
+		})
+	}
+}
+
+func TestMissingStaleOrOwnedResourcesFailDark(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*testing.T, *fixture)
+	}{
+		{"backend unavailable", func(_ *testing.T, f *fixture) { f.backend.err = errors.New("down") }},
+		{"fence unavailable", func(_ *testing.T, f *fixture) { f.fence.err = errors.New("down") }},
+		{"stale lease", func(t *testing.T, f *fixture) {
+			lease, _ := f.clients.CoordinationV1().Leases("release").Get(context.Background(), f.fence.state.Lease.Name, meta.GetOptions{})
+			lease.ResourceVersion = "changed"
+			if _, err := f.clients.CoordinationV1().Leases("release").Update(context.Background(), lease, meta.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"owner pod appeared", func(t *testing.T, f *fixture) {
+			controller := true
+			pod := &core.Pod{ObjectMeta: meta.ObjectMeta{
+				Namespace: "workload", Name: "owned", UID: "pod-uid", ResourceVersion: "1",
+				OwnerReferences: []meta.OwnerReference{{APIVersion: "worker.gpustack.ai/v1alpha1", Kind: "Instance", Name: "raw-instance", UID: "instance-uid", Controller: &controller}},
+			}}
+			if _, err := f.clients.CoreV1().Pods("workload").Create(context.Background(), pod, meta.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"node removed", func(t *testing.T, f *fixture) {
+			if err := f.clients.CoreV1().Nodes().Delete(context.Background(), "node-a", meta.DeleteOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			test.change(t, f)
+			req := request(t, intentKind, objectMap(intentKind, "release", f.name, f.binding))
+			if response := f.h.Handle(context.Background(), req); response.Allowed {
+				t.Fatal("unavailable current authority admitted")
+			}
+		})
+	}
+}
+
+func replaceJSON(t *testing.T, raw []byte, old, next string) []byte {
+	t.Helper()
+	var object map[string]any
+	if err := json.Unmarshal(raw, &object); err != nil {
+		t.Fatal(err)
+	}
+	object["spec"].(map[string]any)["intentUID"] = next
+	result, err := json.Marshal(object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = old
+	return result
+}
