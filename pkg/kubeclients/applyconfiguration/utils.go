@@ -3,6 +3,7 @@
 package applyconfiguration
 
 import (
+	storageintentv1alpha1 "gpustack.ai/gpustack/api/storageintent/v1alpha1"
 	apiv1 "gpustack.ai/gpustack/api/v1"
 	workerv1 "gpustack.ai/gpustack/api/worker/v1"
 	workerv1alpha1 "gpustack.ai/gpustack/api/worker/v1alpha1"
@@ -32,6 +33,7 @@ import (
 	applyconfigurationresourcev1 "gpustack.ai/gpustack/pkg/kubeclients/applyconfiguration/resource/v1"
 	applyconfigurationschedulingv1 "gpustack.ai/gpustack/pkg/kubeclients/applyconfiguration/scheduling/v1"
 	applyconfigurationstoragev1 "gpustack.ai/gpustack/pkg/kubeclients/applyconfiguration/storage/v1"
+	applyconfigurationstorageintentv1alpha1 "gpustack.ai/gpustack/pkg/kubeclients/applyconfiguration/storageintent/v1alpha1"
 	storagemigrationv1beta1 "gpustack.ai/gpustack/pkg/kubeclients/applyconfiguration/storagemigration/v1beta1"
 	applyconfigurationworkerv1 "gpustack.ai/gpustack/pkg/kubeclients/applyconfiguration/worker/v1"
 	applyconfigurationworkerv1alpha1 "gpustack.ai/gpustack/pkg/kubeclients/applyconfiguration/worker/v1alpha1"
@@ -1209,6 +1211,42 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 	case schedulingv1.SchemeGroupVersion.WithKind("PriorityClass"):
 		return &applyconfigurationschedulingv1.PriorityClassApplyConfiguration{}
 
+		// Group=storage.gpustack.ai, Version=v1alpha1
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSDetachIntent"):
+		return &applyconfigurationstorageintentv1alpha1.NFSDetachIntentApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSEligibleNode"):
+		return &applyconfigurationstorageintentv1alpha1.NFSEligibleNodeApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSObservedNode"):
+		return &applyconfigurationstorageintentv1alpha1.NFSObservedNodeApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSPlacementSnapshot"):
+		return &applyconfigurationstorageintentv1alpha1.NFSPlacementSnapshotApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSPlacementSnapshotSpec"):
+		return &applyconfigurationstorageintentv1alpha1.NFSPlacementSnapshotSpecApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSPodBinding"):
+		return &applyconfigurationstorageintentv1alpha1.NFSPodBindingApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSPolicyReference"):
+		return &applyconfigurationstorageintentv1alpha1.NFSPolicyReferenceApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSProbeReference"):
+		return &applyconfigurationstorageintentv1alpha1.NFSProbeReferenceApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSProbeTarget"):
+		return &applyconfigurationstorageintentv1alpha1.NFSProbeTargetApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSReachabilityObservation"):
+		return &applyconfigurationstorageintentv1alpha1.NFSReachabilityObservationApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSReachabilityObservationSpec"):
+		return &applyconfigurationstorageintentv1alpha1.NFSReachabilityObservationSpecApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSReachabilityProbe"):
+		return &applyconfigurationstorageintentv1alpha1.NFSReachabilityProbeApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSReachabilityProbeSpec"):
+		return &applyconfigurationstorageintentv1alpha1.NFSReachabilityProbeSpecApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSTerminalBinding"):
+		return &applyconfigurationstorageintentv1alpha1.NFSTerminalBindingApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSUnmountReceipt"):
+		return &applyconfigurationstorageintentv1alpha1.NFSUnmountReceiptApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSUnmountReceiptSpec"):
+		return &applyconfigurationstorageintentv1alpha1.NFSUnmountReceiptSpecApplyConfiguration{}
+	case storageintentv1alpha1.SchemeGroupVersion.WithKind("NFSVolumeTypeReference"):
+		return &applyconfigurationstorageintentv1alpha1.NFSVolumeTypeReferenceApplyConfiguration{}
+
 		// Group=storage.k8s.io, Version=v1
 	case storagev1.SchemeGroupVersion.WithKind("CSIDriver"):
 		return &applyconfigurationstoragev1.CSIDriverApplyConfiguration{}
@@ -1270,10 +1308,14 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &applyconfigurationworkerv1.InstancePersistentVolumeTypeApplyConfiguration{}
 	case workerv1.SchemeGroupVersion.WithKind("InstancePersistentVolumeTypeSpec"):
 		return &applyconfigurationworkerv1.InstancePersistentVolumeTypeSpecApplyConfiguration{}
+	case workerv1.SchemeGroupVersion.WithKind("InstanceSpec"):
+		return &applyconfigurationworkerv1.InstanceSpecApplyConfiguration{}
 	case workerv1.SchemeGroupVersion.WithKind("InstanceSSHPublicKey"):
 		return &applyconfigurationworkerv1.InstanceSSHPublicKeyApplyConfiguration{}
 	case workerv1.SchemeGroupVersion.WithKind("InstanceSSHPublicKeySpec"):
 		return &applyconfigurationworkerv1.InstanceSSHPublicKeySpecApplyConfiguration{}
+	case workerv1.SchemeGroupVersion.WithKind("InstanceStoragePlacement"):
+		return &applyconfigurationworkerv1.InstanceStoragePlacementApplyConfiguration{}
 	case workerv1.SchemeGroupVersion.WithKind("InstanceType"):
 		return &applyconfigurationworkerv1.InstanceTypeApplyConfiguration{}
 	case workerv1.SchemeGroupVersion.WithKind("NFSInstancePersistentVolumeSource"):

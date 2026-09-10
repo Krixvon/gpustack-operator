@@ -77,6 +77,15 @@ Everything written about GPUStack Operator, and the order to read it in. Start a
 | [KV Cache Injection Reference](reference/kv-cache-injection.md) | How any Pod joins a KV cache pool with one label: the contract, what is injected per engine, every refusal, and what a cache changes about a workload | users, operators | ~14 min |
 | [Model Deployment Reference](reference/model-deployment.md) | The `ModelDeployment` contract: the inherited reuse domain, the three override tiers and the owned-key table, the runner-image formula, and what each condition means | users, operators, contributors | ~13 min |
 
+| [Issue 431 storage API candidate](storage-api-431.md) | Storage contract implementation and verification record | contributors | reference |
+| [Issue 431 node-local transport candidate](storage-nodeprobe-431.md) | Storage contract implementation and verification record | contributors | reference |
+| [Issue 431 Observation admission candidate](storage-observation-admission-431.md) | Storage contract implementation and verification record | contributors | reference |
+| [Issue 431 Snapshot admission checkpoint](storage-placement-admission-431.md) | Storage contract implementation and verification record | contributors | reference |
+| [#431 Lease admission and independent direct fence candidate](storage-placement-lease-431.md) | Storage contract implementation and verification record | contributors | reference |
+| [Placement carrier name compatibility — issue 431](storage-placement-name-431.md) | Storage contract implementation and verification record | contributors | reference |
+| [#431 v1 projection, real Pod drain and handoff checkpoint](storage-pod-placement-431.md) | Storage contract implementation and verification record | contributors | reference |
+| [#431: concrete HTTP BackendReader, local candidate](storage-reader-http-431.md) | Storage contract implementation and verification record | contributors | reference |
+
 ## Conventions
 
 Every page in this directory (this index excepted) carries:

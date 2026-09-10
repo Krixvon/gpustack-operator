@@ -1,0 +1,195 @@
+{{- if and .Values.storageAPI.enabled .Values.storageAPI.topologyIdentity.enabled (not .Values.storageAPI.externalInstallOwnership) }}
+{{- if not .Values.storageAPI.admissionRuntimeReady }}
+{{- fail "storageAPI.topologyIdentity requires admissionRuntimeReady=true" }}
+{{- end }}
+{{- $namespace := default (include "gpustack-operator.namespace" .) .Values.storageAPI.releaseNamespace }}
+{{- $worker := include "gpustack-operator.worker.fullname" . }}
+{{- $topology := .Values.storageAPI.topologyIdentity }}
+{{- $cluster := required "storageAPI.topologyIdentity.clusterPublicID is required" $topology.clusterPublicID }}
+{{- $backend := required "storageAPI.backendReader.url is required" .Values.storageAPI.backendReader.url }}
+{{- $backendSecret := required "storageAPI.backendReader.credentialSecretName is required" .Values.storageAPI.backendReader.credentialSecretName }}
+{{- $backendKey := required "storageAPI.backendReader.credentialSecretKey is required" .Values.storageAPI.backendReader.credentialSecretKey }}
+{{- $admissionSecret := required "storageAPI.topologyIdentity.admissionCredentialSecretName is required" $topology.admissionCredentialSecretName }}
+{{- $admissionKey := required "storageAPI.topologyIdentity.admissionCredentialSecretKey is required" $topology.admissionCredentialSecretKey }}
+{{- $reconcileSecret := required "storageAPI.topologyIdentity.reconcileCredentialSecretName is required" $topology.reconcileCredentialSecretName }}
+{{- $reconcileKey := required "storageAPI.topologyIdentity.reconcileCredentialSecretKey is required" $topology.reconcileCredentialSecretKey }}
+{{- $tlsSecret := required "storageAPI.topologyIdentity.tlsSecretName is required" $topology.tlsSecretName }}
+{{- $backendPair := printf "%s/%s" $backendSecret $backendKey }}
+{{- $admissionPair := printf "%s/%s" $admissionSecret $admissionKey }}
+{{- $reconcilePair := printf "%s/%s" $reconcileSecret $reconcileKey }}
+{{- if or (eq $backendPair $admissionPair) (eq $backendPair $reconcilePair) (eq $admissionPair $reconcilePair) }}
+{{- fail "storageAPI requires distinct Backend reader, topology admission, and topology reconcile credentials" }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $worker }}-storage-topology-admission
+  namespace: {{ $namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $worker }}-storage-topology-admission
+  namespace: {{ $namespace }}
+spec:
+  replicas: 2
+  revisionHistoryLimit: 10
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 25%, maxSurge: 25%}
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ $worker }}-storage-topology-admission}
+  template:
+    metadata:
+      creationTimestamp: null
+      labels: {app.kubernetes.io/name: {{ $worker }}-storage-topology-admission}
+    spec:
+      serviceAccountName: {{ $worker }}-storage-topology-admission
+      serviceAccount: {{ $worker }}-storage-topology-admission
+      automountServiceAccountToken: false
+      dnsPolicy: ClusterFirst
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext: {}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: admission
+          image: {{ include "gpustack-operator.image" (dict "root" . "overrides" .Values.worker.image) | quote }}
+          imagePullPolicy: {{ include "gpustack-operator.imagePullPolicy" (dict "root" . "overrides" .Values.worker.image) }}
+          terminationMessagePath: /dev/termination-log
+          terminationMessagePolicy: File
+          resources: {}
+          args:
+            - gpustack-operator
+            - storage-topology-admission
+            - {{ printf "--backend-url=%s" $backend | quote }}
+            - --backend-credential-file=/var/run/gpustack/topology-auth/api-key
+            - {{ printf "--cluster-public-id=%s" $cluster | quote }}
+            - --listen=:9443
+            - --tls-cert-file=/var/run/gpustack/topology-tls/tls.crt
+            - --tls-key-file=/var/run/gpustack/topology-tls/tls.key
+            - {{ printf "--controller-username=system:serviceaccount:%s:%s-storage-topology" $namespace $worker | quote }}
+          ports:
+            - {name: https, containerPort: 9443, protocol: TCP}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            capabilities: {drop: ["ALL"]}
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            - {name: credential, mountPath: /var/run/gpustack/topology-auth, readOnly: true}
+            - {name: tls, mountPath: /var/run/gpustack/topology-tls, readOnly: true}
+      volumes:
+        - name: credential
+          secret:
+            secretName: {{ $admissionSecret }}
+            defaultMode: 420
+            items:
+              - {key: {{ $admissionKey }}, path: api-key}
+        - {name: tls, secret: {secretName: {{ $tlsSecret }}, defaultMode: 420}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $worker }}-storage-topology-admission
+  namespace: {{ $namespace }}
+spec:
+  type: ClusterIP
+  sessionAffinity: None
+  ipFamilyPolicy: SingleStack
+  internalTrafficPolicy: Cluster
+  selector: {app.kubernetes.io/name: {{ $worker }}-storage-topology-admission}
+  ports:
+    - {name: https, port: 443, protocol: TCP, targetPort: https}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $worker }}-storage-topology-reconciler
+  namespace: {{ $namespace }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 10
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 25%, maxSurge: 25%}
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ $worker }}-storage-topology-reconciler}
+  template:
+    metadata:
+      creationTimestamp: null
+      labels: {app.kubernetes.io/name: {{ $worker }}-storage-topology-reconciler}
+    spec:
+      serviceAccountName: {{ $worker }}-storage-topology
+      serviceAccount: {{ $worker }}-storage-topology
+      dnsPolicy: ClusterFirst
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext: {}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: reconciler
+          image: {{ include "gpustack-operator.image" (dict "root" . "overrides" .Values.worker.image) | quote }}
+          imagePullPolicy: {{ include "gpustack-operator.imagePullPolicy" (dict "root" . "overrides" .Values.worker.image) }}
+          terminationMessagePath: /dev/termination-log
+          terminationMessagePolicy: File
+          resources: {}
+          args:
+            - gpustack-operator
+            - storage-topology-reconciler
+            - {{ printf "--backend-url=%s" $backend | quote }}
+            - --backend-credential-file=/var/run/gpustack/topology-auth/api-key
+            - {{ printf "--cluster-public-id=%s" $cluster | quote }}
+            - {{ printf "--interval=%s" $topology.interval | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            capabilities: {drop: ["ALL"]}
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            - {name: credential, mountPath: /var/run/gpustack/topology-auth, readOnly: true}
+      volumes:
+        - name: credential
+          secret:
+            secretName: {{ $reconcileSecret }}
+            defaultMode: 420
+            items:
+              - {key: {{ $reconcileKey }}, path: api-key}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: storage-topology-nodes.storage.gpustack.ai
+webhooks:
+  - name: storage-topology-nodes.storage.gpustack.ai
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Fail
+    matchPolicy: Equivalent
+    namespaceSelector: {}
+    objectSelector: {}
+    timeoutSeconds: 5
+    clientConfig:
+      caBundle: {{ .Values.storageAPI.caBundlePEM | b64enc }}
+      service:
+        namespace: {{ $namespace }}
+        name: {{ $worker }}-storage-topology-admission
+        path: /storage-topology-node-admission
+        port: 443
+    rules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["nodes"]
+        scope: Cluster
+{{- end }}

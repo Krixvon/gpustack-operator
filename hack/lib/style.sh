@@ -109,7 +109,7 @@ function gpustack::lint::run() {
       goimports_excludes+=("${arg}")
     fi
   done
-  if [[ -n "${goimports_excludes[*]}" ]]; then
+  if [[ -n "${goimports_excludes[*]:-}" ]]; then
     goimports_opts+=("-excludes=$(gpustack::util::join_array "," "${goimports_excludes[@]}")")
   fi
   if [[ "${goimport_target}" == "${ROOT_DIR}" ]]; then

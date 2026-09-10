@@ -68,6 +68,8 @@ import (
 	fakeschedulingv1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/scheduling/v1/fake"
 	storagev1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/storage/v1"
 	fakestoragev1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/storage/v1/fake"
+	storageintentv1alpha1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/storageintent/v1alpha1"
+	fakestorageintentv1alpha1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/storageintent/v1alpha1/fake"
 	storagemigrationv1beta1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/storagemigration/v1beta1"
 	fakestoragemigrationv1beta1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/storagemigration/v1beta1/fake"
 	workerv1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/worker/v1"
@@ -190,6 +192,11 @@ var (
 // WorkerV1alpha1 retrieves the WorkerV1alpha1Client
 func (c *Clientset) WorkerV1alpha1() workerv1alpha1.WorkerV1alpha1Interface {
 	return &fakeworkerv1alpha1.FakeWorkerV1alpha1{Fake: &c.Fake}
+}
+
+// StorageIntentV1alpha1 retrieves the StorageIntentV1alpha1Client
+func (c *Clientset) StorageIntentV1alpha1() storageintentv1alpha1.StorageIntentV1alpha1Interface {
+	return &fakestorageintentv1alpha1.FakeStorageIntentV1alpha1{Fake: &c.Fake}
 }
 
 // GpustackV1 retrieves the GpustackV1Client

@@ -18,6 +18,278 @@
 # only when this release exclusively owns them (e.g. CI / e2e).
 cleanupOnUninstall: false
 
+# -- Externally installed storage API contract. This is deliberately dark by
+# default. Enabling it requires an explicit admission-runtime attestation and
+# CA bundle; the operator Pod never receives an install credential from here.
+# @schema
+# {
+#   "properties": {
+#     "admissionRuntimeReady": {
+#       "default": false,
+#       "type": "boolean"
+#     },
+#     "caBundlePEM": {
+#       "default": "",
+#       "type": "string"
+#     },
+#     "enabled": {
+#       "default": false,
+#       "type": "boolean"
+#     },
+#     "externalInstallOwnership": {
+#       "default": false,
+#       "description": "Do not render storage objects already owned by an externally applied signed install bundle.",
+#       "type": "boolean"
+#     },
+#     "leaderLeaseName": {
+#       "default": "worker.gpustack.ai",
+#       "minLength": 1,
+#       "type": "string"
+#     },
+#     "leaderLeaseDuration": {
+#       "default": "15s",
+#       "minLength": 2,
+#       "type": "string"
+#     },
+#     "backendReader": {
+#       "properties": {
+#         "url": {
+#           "default": "",
+#           "type": "string"
+#         },
+#         "credentialSecretName": {
+#           "default": "",
+#           "type": "string"
+#         },
+#         "credentialSecretKey": {
+#           "default": "api-key",
+#           "minLength": 1,
+#           "type": "string"
+#         }
+#       },
+#       "required": [
+#         "url",
+#         "credentialSecretName",
+#         "credentialSecretKey"
+#       ],
+#       "type": "object"
+#     },
+#     "topologyIdentity": {
+#       "properties": {
+#         "enabled": {
+#           "default": false,
+#           "type": "boolean"
+#         },
+#         "clusterPublicID": {
+#           "default": "",
+#           "type": "string"
+#         },
+#         "admissionCredentialSecretName": {
+#           "default": "",
+#           "type": "string"
+#         },
+#         "admissionCredentialSecretKey": {
+#           "default": "api-key",
+#           "minLength": 1,
+#           "type": "string"
+#         },
+#         "reconcileCredentialSecretName": {
+#           "default": "",
+#           "type": "string"
+#         },
+#         "reconcileCredentialSecretKey": {
+#           "default": "api-key",
+#           "minLength": 1,
+#           "type": "string"
+#         },
+#         "tlsSecretName": {
+#           "default": "",
+#           "type": "string"
+#         },
+#         "interval": {
+#           "default": "15s",
+#           "minLength": 2,
+#           "type": "string"
+#         }
+#       },
+#       "required": [
+#         "enabled",
+#         "clusterPublicID",
+#         "admissionCredentialSecretName",
+#         "admissionCredentialSecretKey",
+#         "reconcileCredentialSecretName",
+#         "reconcileCredentialSecretKey",
+#         "tlsSecretName",
+#         "interval"
+#       ],
+#       "type": "object"
+#     },
+#     "probe": {
+#       "properties": {
+#         "enabled": {
+#           "default": false,
+#           "type": "boolean"
+#         },
+#         "mountRoot": {
+#           "default": "/run/gpustack/storage-probe",
+#           "minLength": 2,
+#           "type": "string"
+#         },
+#         "resources": {
+#           "type": "object"
+#         },
+#         "tolerations": {
+#           "items": {
+#             "type": "object"
+#           },
+#           "type": "array"
+#         }
+#       },
+#       "required": [
+#         "enabled",
+#         "mountRoot",
+#         "resources",
+#         "tolerations"
+#       ],
+#       "type": "object"
+#     },
+#     "releaseNamespace": {
+#       "default": "",
+#       "type": "string"
+#     },
+#     "unmounter": {
+#       "properties": {
+#         "enabled": {
+#           "default": false,
+#           "type": "boolean"
+#         },
+#         "journalDir": {
+#           "default": "/var/lib/gpustack/storage-unmounter",
+#           "minLength": 2,
+#           "type": "string"
+#         },
+#         "kubeletRoot": {
+#           "default": "/var/lib/kubelet",
+#           "minLength": 2,
+#           "type": "string"
+#         },
+#         "operationTimeout": {
+#           "default": "10s",
+#           "type": "string"
+#         },
+#         "resources": {
+#           "type": "object"
+#         },
+#         "tolerations": {
+#           "items": {
+#             "type": "object"
+#           },
+#           "type": "array"
+#         }
+#       },
+#       "required": [
+#         "enabled",
+#         "kubeletRoot",
+#         "journalDir",
+#         "operationTimeout",
+#         "resources",
+#         "tolerations"
+#       ],
+#       "type": "object"
+#     }
+#   },
+#   "required": [
+#     "enabled",
+#     "admissionRuntimeReady",
+#     "externalInstallOwnership",
+#     "releaseNamespace",
+#     "caBundlePEM",
+#     "leaderLeaseName",
+#     "leaderLeaseDuration",
+#     "backendReader",
+#     "topologyIdentity",
+#     "probe",
+#     "unmounter"
+#   ],
+#   "type": "object"
+# }
+# @schema
+storageAPI:
+  enabled: false
+  admissionRuntimeReady: false
+  # -- Do not render storage objects already owned by an externally applied,
+  # signed install bundle. The worker Deployment and Service remain chart-owned.
+  externalInstallOwnership: false
+  # -- Namespace that owns Observation, PlacementSnapshot, and their quota.
+  # Empty uses the chart's resolved namespace.
+  releaseNamespace: ""
+  # -- PEM CA that authenticates the existing worker HTTPS Service.
+  caBundlePEM: ""
+  # -- Current operator leader-election Lease protected by admission.
+  leaderLeaseName: worker.gpustack.ai
+  # -- Exact duration used by both manager election and admission observation.
+  leaderLeaseDuration: 15s
+  # -- Authenticated, read-only Backend authority transport.
+  backendReader:
+    # -- Trusted HTTPS origin; the fixed /v2/internal/nfs-placement path is appended.
+    url: ""
+    # -- Existing Secret containing the exact cluster SYSTEM principal API key.
+    credentialSecretName: ""
+    credentialSecretKey: api-key
+  # -- Independent F6 Node identity admission/reconciliation. Both workloads
+  # are separately credentialed and remain dark unless explicitly enabled.
+  topologyIdentity:
+    enabled: false
+    clusterPublicID: ""
+    admissionCredentialSecretName: ""
+    # @schema
+    # minLength: 1
+    # @schema
+    admissionCredentialSecretKey: api-key
+    reconcileCredentialSecretName: ""
+    # @schema
+    # minLength: 1
+    # @schema
+    reconcileCredentialSecretKey: api-key
+    tlsSecretName: ""
+    # @schema
+    # minLength: 2
+    # @schema
+    interval: 15s
+  # -- Dedicated read-only NFS reachability probe. Separately default-off.
+  probe:
+    enabled: false
+    # -- Private emptyDir mount root; mounts are never propagated to the host.
+    mountRoot: /run/gpustack/storage-probe
+    resources:
+      limits:
+        cpu: 200m
+        memory: 128Mi
+      requests:
+        cpu: 10m
+        memory: 32Mi
+    tolerations:
+      - operator: Exists
+  # -- Dedicated node-local receipt producer. It remains separately default-off
+  # until the terminalization call order supplies a live kubelet NFS mount.
+  unmounter:
+    enabled: false
+    # -- Host kubelet root used to identify exact CSI NFS mount targets.
+    kubeletRoot: /var/lib/kubelet
+    # -- Durable per-node journal hostPath for restart-safe unmount attempts.
+    journalDir: /var/lib/gpustack/storage-unmounter
+    # -- Whole intent reconciliation deadline; values above 10s are rejected.
+    operationTimeout: 10s
+    resources:
+      limits:
+        cpu: 200m
+        memory: 128Mi
+      requests:
+        cpu: 10m
+        memory: 32Mi
+    tolerations:
+      - operator: Exists
+
 # -- Global values shared across the chart and its subcharts.
 global:
   # -- Image registry override applied to every image this chart renders, the subcharts'
@@ -183,6 +455,12 @@ commonAnnotations: {}
 image:
   # -- Operator image repository (shared by the worker and the device-manager).
   repository: gpustack/gpustack-operator
+  # @schema
+  # type: string
+  # @schema
+  # -- Exact digest. Required when storageAPI.enabled=true; deliberately empty
+  # until a compatible image is actually published.
+  digest: ""
   # @schema
   # type: string
   # @schema

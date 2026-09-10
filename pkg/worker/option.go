@@ -47,6 +47,7 @@ type Options struct {
 	DisableAuths        bool
 	DisableApplications []string
 	CorsAllowedOrigins  []string
+	ExternalAPIServices bool
 
 	// Authentication.
 	AuthnTokenWebhookCacheTTL time.Duration
@@ -63,6 +64,8 @@ type Options struct {
 
 	// Device Manager.
 	Manufacturers []string
+
+	storagePlacement storagePlacementOptions
 }
 
 func NewOptions() *Options {
@@ -127,6 +130,8 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 			"ensure each expression matches the entire hostname by anchoring to the start with '^' or including the '//' prefix, "+
 			"and by anchoring to the end with '$' or including the ':' port separator suffix. "+
 			"examples of valid expressions are '//example.com(:|$)' and '^https://example.com(:|$)'.")
+	fs.BoolVar(&o.ExternalAPIServices, "external-api-services", o.ExternalAPIServices,
+		"leave APIService ownership to the external install bundle.")
 
 	// Authentication.
 	fs.DurationVar(&o.AuthnTokenWebhookCacheTTL, "authentication-token-webhook-cache-ttl",
@@ -156,6 +161,7 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	// Device Manager.
 	fs.StringSliceVar(&o.Manufacturers, "manufacturer", o.Manufacturers,
 		"comma separated list of manufacturers to detect.")
+	o.storagePlacement.addFlags(fs)
 }
 
 func (o *Options) Validate(ctx context.Context) error {
@@ -224,6 +230,9 @@ func (o *Options) Validate(ctx context.Context) error {
 				"valid manufacturers: " + strings.Join(knownManufacturers, ","))
 		}
 	}
+	if err := o.storagePlacement.validate(); err != nil {
+		return err
+	}
 
 	return nil
 }
@@ -236,6 +245,10 @@ func (o *Options) Complete(ctx context.Context) (*Config, error) {
 	)
 
 	mgrConfig, err := o.ManagerOptions.Complete(ctx)
+	if err != nil {
+		return nil, err
+	}
+	storagePlacement, err := o.storagePlacement.complete(mgrConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -359,15 +372,17 @@ func (o *Options) Complete(ctx context.Context) (*Config, error) {
 	}
 
 	return &Config{
-		Manufacturers:      o.Manufacturers,
-		ManagerConfig:      mgrConfig,
-		APIServerConfig:    apiSrvCfg,
-		Serve:              serve,
-		Authn:              authn,
-		Authz:              authz,
-		Audit:              audit,
-		Admit:              admit,
-		KubeNativeClient:   lpCli,
-		KubeNativeInformer: lpInf,
+		Manufacturers:       o.Manufacturers,
+		ManagerConfig:       mgrConfig,
+		APIServerConfig:     apiSrvCfg,
+		Serve:               serve,
+		Authn:               authn,
+		Authz:               authz,
+		Audit:               audit,
+		Admit:               admit,
+		KubeNativeClient:    lpCli,
+		KubeNativeInformer:  lpInf,
+		ExternalAPIServices: o.ExternalAPIServices,
+		StoragePlacement:    storagePlacement,
 	}, nil
 }

@@ -2,8 +2,8 @@
 {{- /*
   Dedicated ServiceAccount for the post-delete cleanup Job. It uninstalls the
   worker's runtime sub-releases and deletes cluster-scoped CRDs/APIServices/
-  webhooks across the cluster, so it is bound to cluster-admin (the worker uses
-  the same binding). Hook-managed and removed on success, so the broad grant
+  webhooks across the cluster, so this explicit opt-in identity is bound to
+  cluster-admin. Hook-managed and removed on success, so the broad grant
   exists only for the duration of the uninstall.
 */}}
 apiVersion: v1

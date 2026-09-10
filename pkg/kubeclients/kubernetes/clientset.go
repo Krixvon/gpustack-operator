@@ -40,6 +40,7 @@ import (
 	resourcev1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/resource/v1"
 	schedulingv1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/scheduling/v1"
 	storagev1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/storage/v1"
+	storageintentv1alpha1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/storageintent/v1alpha1"
 	storagemigrationv1beta1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/storagemigration/v1beta1"
 	workerv1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/worker/v1"
 	workerv1alpha1 "gpustack.ai/gpustack/pkg/kubeclients/kubernetes/typed/worker/v1alpha1"
@@ -51,6 +52,7 @@ import (
 type Interface interface {
 	Discovery() discovery.DiscoveryInterface
 	WorkerV1alpha1() workerv1alpha1.WorkerV1alpha1Interface
+	StorageIntentV1alpha1() storageintentv1alpha1.StorageIntentV1alpha1Interface
 	GpustackV1() gpustackv1.GpustackV1Interface
 	WorkerV1() workerv1.WorkerV1Interface
 	AdmissionV1() admissionv1.AdmissionV1Interface
@@ -88,6 +90,7 @@ type Interface interface {
 type Clientset struct {
 	*discovery.DiscoveryClient
 	workerV1alpha1          *workerv1alpha1.WorkerV1alpha1Client
+	storageIntentV1alpha1   *storageintentv1alpha1.StorageIntentV1alpha1Client
 	gpustackV1              *gpustackv1.GpustackV1Client
 	workerV1                *workerv1.WorkerV1Client
 	admissionV1             *admissionv1.AdmissionV1Client
@@ -124,6 +127,11 @@ type Clientset struct {
 // WorkerV1alpha1 retrieves the WorkerV1alpha1Client
 func (c *Clientset) WorkerV1alpha1() workerv1alpha1.WorkerV1alpha1Interface {
 	return c.workerV1alpha1
+}
+
+// StorageIntentV1alpha1 retrieves the StorageIntentV1alpha1Client
+func (c *Clientset) StorageIntentV1alpha1() storageintentv1alpha1.StorageIntentV1alpha1Interface {
+	return c.storageIntentV1alpha1
 }
 
 // GpustackV1 retrieves the GpustackV1Client
@@ -329,6 +337,10 @@ func NewForConfigAndClient(c *rest.Config, httpClient *http.Client) (*Clientset,
 	if err != nil {
 		return nil, err
 	}
+	cs.storageIntentV1alpha1, err = storageintentv1alpha1.NewForConfigAndClient(&configShallowCopy, httpClient)
+	if err != nil {
+		return nil, err
+	}
 	cs.gpustackV1, err = gpustackv1.NewForConfigAndClient(&configShallowCopy, httpClient)
 	if err != nil {
 		return nil, err
@@ -475,6 +487,7 @@ func NewForConfigOrDie(c *rest.Config) *Clientset {
 func New(c rest.Interface) *Clientset {
 	var cs Clientset
 	cs.workerV1alpha1 = workerv1alpha1.New(c)
+	cs.storageIntentV1alpha1 = storageintentv1alpha1.New(c)
 	cs.gpustackV1 = gpustackv1.New(c)
 	cs.workerV1 = workerv1.New(c)
 	cs.admissionV1 = admissionv1.New(c)

@@ -10,6 +10,7 @@ package informers
 import (
 	fmt "fmt"
 
+	storageintentv1alpha1 "gpustack.ai/gpustack/api/storageintent/v1alpha1"
 	apiv1 "gpustack.ai/gpustack/api/v1"
 	workerv1 "gpustack.ai/gpustack/api/worker/v1"
 	workerv1alpha1 "gpustack.ai/gpustack/api/worker/v1alpha1"
@@ -250,6 +251,18 @@ func (f *sharedInformerFactory) ForResource(resource schema.GroupVersionResource
 		// Group=scheduling.k8s.io, Version=v1
 	case schedulingv1.SchemeGroupVersion.WithResource("priorityclasses"):
 		return &genericInformer{resource: resource.GroupResource(), informer: f.Scheduling().V1().PriorityClasses().Informer()}, nil
+
+		// Group=storage.gpustack.ai, Version=v1alpha1
+	case storageintentv1alpha1.SchemeGroupVersion.WithResource("nfsdetachintents"):
+		return &genericInformer{resource: resource.GroupResource(), informer: f.StorageIntent().V1alpha1().NFSDetachIntents().Informer()}, nil
+	case storageintentv1alpha1.SchemeGroupVersion.WithResource("nfsplacementsnapshots"):
+		return &genericInformer{resource: resource.GroupResource(), informer: f.StorageIntent().V1alpha1().NFSPlacementSnapshots().Informer()}, nil
+	case storageintentv1alpha1.SchemeGroupVersion.WithResource("nfsreachabilityobservations"):
+		return &genericInformer{resource: resource.GroupResource(), informer: f.StorageIntent().V1alpha1().NFSReachabilityObservations().Informer()}, nil
+	case storageintentv1alpha1.SchemeGroupVersion.WithResource("nfsreachabilityprobes"):
+		return &genericInformer{resource: resource.GroupResource(), informer: f.StorageIntent().V1alpha1().NFSReachabilityProbes().Informer()}, nil
+	case storageintentv1alpha1.SchemeGroupVersion.WithResource("nfsunmountreceipts"):
+		return &genericInformer{resource: resource.GroupResource(), informer: f.StorageIntent().V1alpha1().NFSUnmountReceipts().Informer()}, nil
 
 		// Group=storage.k8s.io, Version=v1
 	case storagev1.SchemeGroupVersion.WithResource("csidrivers"):

@@ -1,0 +1,249 @@
+{{- if and .Values.storageAPI.enabled (not .Values.storageAPI.externalInstallOwnership) }}
+{{- $namespace := default (include "gpustack-operator.namespace" .) .Values.storageAPI.releaseNamespace }}
+{{- $worker := include "gpustack-operator.worker.fullname" . }}
+{{- range $suffix := list "topology" "probe" "backend" "unmounter" }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $worker }}-storage-{{ $suffix }}
+  namespace: {{ $namespace }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $worker }}-storage-topology
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $worker }}-storage-topology
+subjects:
+  - kind: ServiceAccount
+    name: {{ $worker }}-storage-topology
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $worker }}-storage-topology
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $worker }}-storage-probe
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get"]
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsreachabilityprobes"]
+    verbs: ["get", "list"]
+  - apiGroups: ["worker.gpustack.ai"]
+    resources: ["instancepersistentvolumetypes"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $worker }}-storage-probe
+subjects:
+  - kind: ServiceAccount
+    name: {{ $worker }}-storage-probe
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $worker }}-storage-probe
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $worker }}-storage-probe
+  namespace: {{ $namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["resourcequotas"]
+    verbs: ["list"]
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsreachabilityobservations"]
+    verbs: ["get", "list", "create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "create", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $worker }}-storage-probe
+  namespace: {{ $namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $worker }}-storage-probe
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $worker }}-storage-probe
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $worker }}-storage-unmounter
+  namespace: {{ $namespace }}
+rules:
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsdetachintents"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsplacementsnapshots"]
+    verbs: ["list"]
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsunmountreceipts"]
+    verbs: ["get", "create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $worker }}-storage-unmounter
+  namespace: {{ $namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $worker }}-storage-unmounter
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $worker }}-storage-unmounter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $worker }}-storage-unmounter
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["persistentvolumes", "pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $worker }}-storage-unmounter
+subjects:
+  - kind: ServiceAccount
+    name: {{ $worker }}-storage-unmounter
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $worker }}-storage-unmounter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $worker }}-storage-backend
+  namespace: {{ $namespace }}
+rules:
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsreachabilityobservations"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsplacementsnapshots"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsdetachintents"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsunmountreceipts"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  # Exact readback only for Backend compatibility verification.
+  - apiGroups: [""]
+    resources: ["resourcequotas"]
+    resourceNames: ["nfs-reachability-observations"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    resourceNames: [{{ range $index, $suffix := list "topology" "probe" "backend" "unmounter" }}{{ if $index }}, {{ end }}{{ printf "%s-storage-%s" $worker $suffix | quote }}{{ end }}]
+    verbs: ["get"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    resourceNames: [{{ range $index, $suffix := list "probe" "backend" "unmounter" }}{{ if $index }}, {{ end }}{{ printf "%s-storage-%s" $worker $suffix | quote }}{{ end }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $worker }}-storage-backend
+  namespace: {{ $namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $worker }}-storage-backend
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $worker }}-storage-backend
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $worker }}-storage-backend
+rules:
+  - apiGroups: ["storage.gpustack.ai"]
+    resources: ["nfsreachabilityprobes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["worker.gpustack.ai"]
+    resources: ["instances"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    resourceNames: ["nfsdetachintents.storage.gpustack.ai", "nfsplacementsnapshots.storage.gpustack.ai", "nfsreachabilityobservations.storage.gpustack.ai", "nfsreachabilityprobes.storage.gpustack.ai", "nfsunmountreceipts.storage.gpustack.ai"]
+    verbs: ["get"]
+  - apiGroups: ["apiregistration.k8s.io"]
+    resources: ["apiservices"]
+    resourceNames: ["v1.worker.gpustack.ai", "v1.gpustack.ai"]
+    verbs: ["get"]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingwebhookconfigurations"]
+    resourceNames: ["nfs-observation.storage.gpustack.ai", "nfs-placement.storage.gpustack.ai", "nfs-terminal-carriers.storage.gpustack.ai", "placement-leases.storage.gpustack.ai", "instance-pods.storage.gpustack.ai"]
+    verbs: ["get"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles", "clusterrolebindings"]
+    resourceNames: [{{ range $index, $suffix := list "topology" "probe" "backend" "unmounter" }}{{ if $index }}, {{ end }}{{ printf "%s-storage-%s" $worker $suffix | quote }}{{ end }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $worker }}-storage-backend
+subjects:
+  - kind: ServiceAccount
+    name: {{ $worker }}-storage-backend
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $worker }}-storage-backend
+{{- end }}

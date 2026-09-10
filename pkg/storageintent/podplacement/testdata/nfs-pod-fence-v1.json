@@ -1,0 +1,13 @@
+{
+  "protocol": "storage.gpustack.ai/NFSPodFence/v1",
+  "vectors": [
+    {
+      "fence": {"snapshotUID":"snapshot-uid-1","snapshotResourceVersion":"0042","publicationGeneration":1,"placementRevision":1,"leaseUID":"lease-uid-1","leaseResourceVersion":"0043","leaseHolderIdentity":"operator/pod-uid-1"},
+      "annotations": {"storage.gpustack.ai/snapshot-uid":"snapshot-uid-1","storage.gpustack.ai/snapshot-resource-version":"0042","storage.gpustack.ai/publication-generation":"1","storage.gpustack.ai/placement-revision":"1","storage.gpustack.ai/lease-uid":"lease-uid-1","storage.gpustack.ai/lease-resource-version":"0043","storage.gpustack.ai/lease-holder-identity":"operator/pod-uid-1"}
+    },
+    {
+      "fence": {"snapshotUID":"snapshot/β","snapshotResourceVersion":"opaque:β/0007","publicationGeneration":9223372036854775807,"placementRevision":9223372036854775807,"leaseUID":"lease/β","leaseResourceVersion":"opaque:β/0008","leaseHolderIdentity":"operator/pod-β"},
+      "annotations": {"storage.gpustack.ai/snapshot-uid":"snapshot/β","storage.gpustack.ai/snapshot-resource-version":"opaque:β/0007","storage.gpustack.ai/publication-generation":"9223372036854775807","storage.gpustack.ai/placement-revision":"9223372036854775807","storage.gpustack.ai/lease-uid":"lease/β","storage.gpustack.ai/lease-resource-version":"opaque:β/0008","storage.gpustack.ai/lease-holder-identity":"operator/pod-β"}
+    }
+  ]
+}

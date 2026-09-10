@@ -21,7 +21,6 @@ import (
 	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes"
 	"gpustack.ai/gpustack/pkg/kubeclients/kubernetes/scheme"
 	"gpustack.ai/gpustack/pkg/system"
-	"gpustack.ai/gpustack/pkg/systemname"
 	"gpustack.ai/gpustack/pkg/webserver"
 )
 
@@ -32,6 +31,7 @@ type Config struct {
 	LoopbackKubeHTTPClient    *http.Client
 	LoopbackKubeClient        kubernetes.Interface
 	KubeLeaderElection        bool
+	KubeLeaderNamespace       string
 	KubeLeaderElectionID      string
 	KubeLeaderLease           time.Duration
 	KubeLeaderRenewTimeout    time.Duration
@@ -39,6 +39,9 @@ type Config struct {
 	// Internal assigned fields.
 	// Override these fields before call Apply.
 	WebhookServer webserver.Server
+	// KRIXVON-CUSTOM: opt-in storage leader identity; nil preserves upstream.
+	// Supplied only by trusted runtime Downward API injection, never an API body.
+	PodUIDLeaderIdentity *PodUIDLeaderIdentity
 }
 
 func (c *Config) Apply(ctx context.Context) (*Manager, error) {
@@ -94,7 +97,7 @@ func (c *Config) Apply(ctx context.Context) (*Manager, error) {
 
 		// Controller manager leader election.
 		LeaderElectionReleaseOnCancel: true,
-		LeaderElectionNamespace:       systemname.NamespaceName,
+		LeaderElectionNamespace:       c.KubeLeaderNamespace,
 		LeaderElectionID:              c.KubeLeaderElectionID,
 		LeaderElection:                c.KubeLeaderElection,
 		LeaseDuration:                 ptr.To(c.KubeLeaderLease),
@@ -109,6 +112,13 @@ func (c *Config) Apply(ctx context.Context) (*Manager, error) {
 		HealthProbeBindAddress: "0",
 		// Disable default profiling service.
 		PprofBindAddress: "0",
+	}
+	if c.PodUIDLeaderIdentity != nil {
+		lock, err := c.podUIDLeaderLock(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("configure Pod-bound leader election: %w", err)
+		}
+		ctrlMgrOpts.LeaderElectionResourceLockInterface = lock
 	}
 
 	// Create controller manager and wrap it.

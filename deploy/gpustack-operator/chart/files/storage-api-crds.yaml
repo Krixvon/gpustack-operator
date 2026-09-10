@@ -1,0 +1,648 @@
+# Code generated from api/storageintent/v1alpha1; DO NOT EDIT.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: nfsdetachintents.storage.gpustack.ai
+spec:
+  conversion:
+    strategy: None
+  group: storage.gpustack.ai
+  names:
+    kind: NFSDetachIntent
+    listKind: NFSDetachIntentList
+    plural: nfsdetachintents
+    singular: nfsdetachintent
+  preserveUnknownFields: false
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          NFSDetachIntent is a Backend-created, namespaced, immutable request. Only a
+          Backend UID/RV-preconditioned cleanup may remove it after terminalization.
+        properties:
+          apiVersion:
+            type: string
+          kind:
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              contractVersion:
+                enum:
+                - 1
+                format: int32
+                type: integer
+              fenceEpoch:
+                format: int64
+                minimum: 1
+                type: integer
+              holderIdentity:
+                minLength: 1
+                type: string
+              instancePublicID:
+                minLength: 1
+                type: string
+              instanceUID:
+                minLength: 1
+                type: string
+              leaseResourceVersion:
+                minLength: 1
+                type: string
+              leaseUID:
+                minLength: 1
+                type: string
+              nodePublicID:
+                minLength: 1
+                type: string
+              nodeUID:
+                minLength: 1
+                type: string
+              ownerPodUIDs:
+                description: OwnerPodUIDs is sorted, unique and atomically replaced.
+                items:
+                  type: string
+                nullable: true
+                type: array
+                x-kubernetes-list-type: atomic
+              publicationGeneration:
+                format: int64
+                minimum: 1
+                type: integer
+              pvUID:
+                minLength: 1
+                type: string
+              relationshipPublicID:
+                minLength: 1
+                type: string
+            required:
+            - contractVersion
+            - publicationGeneration
+            - leaseUID
+            - leaseResourceVersion
+            - fenceEpoch
+            - holderIdentity
+            - instancePublicID
+            - instanceUID
+            - relationshipPublicID
+            - pvUID
+            - ownerPodUIDs
+            - nodePublicID
+            - nodeUID
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+        required:
+        - spec
+        type: object
+        x-kubernetes-preserve-unknown-fields: true
+    served: true
+    storage: true
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: nfsplacementsnapshots.storage.gpustack.ai
+spec:
+  conversion:
+    strategy: None
+  group: storage.gpustack.ai
+  names:
+    kind: NFSPlacementSnapshot
+    listKind: NFSPlacementSnapshotList
+    plural: nfsplacementsnapshots
+    singular: nfsplacementsnapshot
+  preserveUnknownFields: false
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: NFSPlacementSnapshot is the Backend-owned carrier, not the Instance
+          API.
+        properties:
+          apiVersion:
+            type: string
+          kind:
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              candidateDigest:
+                minLength: 1
+                type: string
+              candidatePlacementRevision:
+                format: int64
+                minimum: 1
+                type: integer
+              contractVersion:
+                enum:
+                - 1
+                format: int32
+                type: integer
+              eligibleNodes:
+                description: EligibleNodes is nonempty, sorted, unique, and atomically
+                  replaced for Active.
+                items:
+                  properties:
+                    identityLabelValue:
+                      minLength: 1
+                      type: string
+                    name:
+                      minLength: 1
+                      type: string
+                    proofExpiresAt:
+                      format: date-time
+                      type: string
+                    proofObservedAt:
+                      format: date-time
+                      type: string
+                    publicID:
+                      minLength: 1
+                      type: string
+                    uid:
+                      minLength: 1
+                      type: string
+                  required:
+                  - publicID
+                  - name
+                  - uid
+                  - identityLabelValue
+                  - proofObservedAt
+                  - proofExpiresAt
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                minItems: 1
+                nullable: true
+                type: array
+                x-kubernetes-list-type: atomic
+              endpointFingerprint:
+                minLength: 1
+                type: string
+              instancePublicID:
+                minLength: 1
+                type: string
+              phase:
+                enum:
+                - Pending
+                - Active
+                - Terminal
+                type: string
+              placementRevision:
+                format: int64
+                minimum: 0
+                type: integer
+              podBinding:
+                properties:
+                  namespace:
+                    minLength: 1
+                    type: string
+                  schedulerName:
+                    minLength: 1
+                    type: string
+                  serviceAccountName:
+                    minLength: 1
+                    type: string
+                  storageBindingDigest:
+                    minLength: 1
+                    type: string
+                required:
+                - namespace
+                - serviceAccountName
+                - schedulerName
+                - storageBindingDigest
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              policyRef:
+                properties:
+                  publicID:
+                    minLength: 1
+                    type: string
+                  revision:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                required:
+                - publicID
+                - revision
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              probeRef:
+                properties:
+                  generation:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  name:
+                    minLength: 1
+                    type: string
+                  uid:
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                - uid
+                - generation
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              publicationGeneration:
+                format: int64
+                minimum: 1
+                type: integer
+              relationshipPublicID:
+                minLength: 1
+                type: string
+            required:
+            - contractVersion
+            - instancePublicID
+            - publicationGeneration
+            - phase
+            - placementRevision
+            - relationshipPublicID
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+            x-kubernetes-validations:
+            - message: fields must match the Pending, Active, or Terminal envelope
+              rule: 'self.phase == ''Pending'' ? (has(self.candidatePlacementRevision)
+                && has(self.candidateDigest) && !has(self.podBinding) && !has(self.policyRef)
+                && !has(self.probeRef) && !has(self.endpointFingerprint) && !has(self.eligibleNodes))
+                : (self.phase == ''Active'' ? (!has(self.candidatePlacementRevision)
+                && !has(self.candidateDigest) && has(self.podBinding) && has(self.policyRef)
+                && has(self.probeRef) && has(self.endpointFingerprint) && has(self.eligibleNodes))
+                : (!has(self.candidatePlacementRevision) && !has(self.candidateDigest)
+                && !has(self.podBinding) && !has(self.policyRef) && !has(self.probeRef)
+                && !has(self.endpointFingerprint) && !has(self.eligibleNodes)))'
+            - message: Pending candidate revision must be the next revision
+              rule: self.phase != 'Pending' || self.candidatePlacementRevision ==
+                self.placementRevision + 1
+            - message: Active requires a positive committed revision
+              rule: self.phase != 'Active' || self.placementRevision > 0
+        required:
+        - spec
+        type: object
+        x-kubernetes-preserve-unknown-fields: true
+    served: true
+    storage: true
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: nfsreachabilityobservations.storage.gpustack.ai
+spec:
+  conversion:
+    strategy: None
+  group: storage.gpustack.ai
+  names:
+    kind: NFSReachabilityObservation
+    listKind: NFSReachabilityObservationList
+    plural: nfsreachabilityobservations
+    singular: nfsreachabilityobservation
+  preserveUnknownFields: false
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          NFSReachabilityObservation is create-only evidence in the release namespace.
+          No status subresource exists. Admission must reject updates and authenticate
+          the dedicated probe identity; a schema alone does neither.
+        properties:
+          apiVersion:
+            type: string
+          kind:
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: Unknown fields must survive pruning for strict admission
+              rejection.
+            properties:
+              clusterPublicID:
+                minLength: 1
+                type: string
+              contractVersion:
+                enum:
+                - 1
+                format: int32
+                type: integer
+              endpointFingerprint:
+                minLength: 1
+                type: string
+              intervalStartedAt:
+                description: |-
+                  IntervalStartedAt retains its original wire spelling for deterministic naming.
+                  Admission also checks the current/prior-nine creation window.
+                pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:00Z$
+                type: string
+              node:
+                properties:
+                  name:
+                    minLength: 1
+                    type: string
+                  publicID:
+                    minLength: 1
+                    type: string
+                  uid:
+                    minLength: 1
+                    type: string
+                required:
+                - publicID
+                - name
+                - uid
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              observedAt:
+                description: ObservedAt must fall in the same bucket, within the 30-second
+                  future skew.
+                format: date-time
+                type: string
+              outcome:
+                enum:
+                - success
+                - failure
+                - timeout
+                type: string
+              policyRef:
+                properties:
+                  publicID:
+                    minLength: 1
+                    type: string
+                  revision:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                required:
+                - publicID
+                - revision
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              probeRef:
+                properties:
+                  generation:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  name:
+                    minLength: 1
+                    type: string
+                  uid:
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                - uid
+                - generation
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+            required:
+            - contractVersion
+            - probeRef
+            - policyRef
+            - clusterPublicID
+            - endpointFingerprint
+            - node
+            - intervalStartedAt
+            - observedAt
+            - outcome
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+        required:
+        - spec
+        type: object
+        x-kubernetes-preserve-unknown-fields: true
+    served: true
+    storage: true
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: nfsreachabilityprobes.storage.gpustack.ai
+spec:
+  conversion:
+    strategy: None
+  group: storage.gpustack.ai
+  names:
+    kind: NFSReachabilityProbe
+    listKind: NFSReachabilityProbeList
+    plural: nfsreachabilityprobes
+    singular: nfsreachabilityprobe
+  preserveUnknownFields: false
+  scope: Cluster
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          NFSReachabilityProbe carries only Backend-authorized targets, not an endpoint.
+          An empty target list authorizes no node. Admission and the controller must
+          validate active identity bindings and exact sorted target membership.
+        properties:
+          apiVersion:
+            type: string
+          kind:
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              clusterPublicID:
+                minLength: 1
+                type: string
+              contractVersion:
+                enum:
+                - 1
+                format: int32
+                type: integer
+              endpointFingerprint:
+                minLength: 1
+                type: string
+              intervalSeconds:
+                enum:
+                - 60
+                format: int32
+                type: integer
+              maxOutstandingIntervals:
+                enum:
+                - 10
+                format: int32
+                type: integer
+              persistentVolumeTypeRef:
+                properties:
+                  name:
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              policyRef:
+                properties:
+                  publicID:
+                    minLength: 1
+                    type: string
+                  revision:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                required:
+                - publicID
+                - revision
+                type: object
+              targets:
+                description: |-
+                  Targets is sorted and unique by nodePublicID. Atomic replacement prevents
+                  partial apply from merging authority from two Backend generations.
+                items:
+                  properties:
+                    identityLabelValue:
+                      description: IdentityLabelValue must equal NodePublicID; the
+                        label grants no authority.
+                      minLength: 1
+                      type: string
+                    nodeName:
+                      minLength: 1
+                      type: string
+                    nodePublicID:
+                      minLength: 1
+                      type: string
+                    nodeUID:
+                      minLength: 1
+                      type: string
+                  required:
+                  - nodePublicID
+                  - nodeName
+                  - nodeUID
+                  - identityLabelValue
+                  type: object
+                nullable: true
+                type: array
+                x-kubernetes-list-type: atomic
+              timeoutSeconds:
+                enum:
+                - 10
+                format: int32
+                type: integer
+            required:
+            - contractVersion
+            - policyRef
+            - clusterPublicID
+            - persistentVolumeTypeRef
+            - endpointFingerprint
+            - targets
+            - intervalSeconds
+            - timeoutSeconds
+            - maxOutstandingIntervals
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: nfsunmountreceipts.storage.gpustack.ai
+spec:
+  conversion:
+    strategy: None
+  group: storage.gpustack.ai
+  names:
+    kind: NFSUnmountReceipt
+    listKind: NFSUnmountReceiptList
+    plural: nfsunmountreceipts
+    singular: nfsunmountreceipt
+  preserveUnknownFields: false
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          NFSUnmountReceipt is node-authored, namespaced and immutable. Missing
+          receipts intentionally have no timeout or forced-success representation;
+          only Backend UID/RV-preconditioned cleanup may remove an existing receipt.
+        properties:
+          apiVersion:
+            type: string
+          kind:
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              contractVersion:
+                enum:
+                - 1
+                format: int32
+                type: integer
+              fenceEpoch:
+                format: int64
+                minimum: 1
+                type: integer
+              holderIdentity:
+                minLength: 1
+                type: string
+              instancePublicID:
+                minLength: 1
+                type: string
+              instanceUID:
+                minLength: 1
+                type: string
+              intentUID:
+                minLength: 1
+                type: string
+              leaseResourceVersion:
+                minLength: 1
+                type: string
+              leaseUID:
+                minLength: 1
+                type: string
+              nodePublicID:
+                minLength: 1
+                type: string
+              nodeUID:
+                minLength: 1
+                type: string
+              ownerPodUIDs:
+                description: OwnerPodUIDs is sorted, unique and atomically replaced.
+                items:
+                  type: string
+                nullable: true
+                type: array
+                x-kubernetes-list-type: atomic
+              publicationGeneration:
+                format: int64
+                minimum: 1
+                type: integer
+              pvUID:
+                minLength: 1
+                type: string
+              relationshipPublicID:
+                minLength: 1
+                type: string
+            required:
+            - contractVersion
+            - publicationGeneration
+            - leaseUID
+            - leaseResourceVersion
+            - fenceEpoch
+            - holderIdentity
+            - instancePublicID
+            - instanceUID
+            - relationshipPublicID
+            - pvUID
+            - ownerPodUIDs
+            - nodePublicID
+            - nodeUID
+            - intentUID
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+        required:
+        - spec
+        type: object
+        x-kubernetes-preserve-unknown-fields: true
+    served: true
+    storage: true

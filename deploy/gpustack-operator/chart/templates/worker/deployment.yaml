@@ -1,5 +1,7 @@
 {{- if .Values.worker.enabled }}
 {{- $certmanager := eq (include "gpustack-operator.certmanager.enabled" .) "true" }}
+{{- $storageNamespace := default (include "gpustack-operator.namespace" .) .Values.storageAPI.releaseNamespace }}
+{{- $workerName := include "gpustack-operator.worker.fullname" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -87,6 +89,23 @@ spec:
             # second one could only ever disable more.
             - --disable-applications={{ join "," . }}
             {{- end }}
+            {{- if .Values.storageAPI.enabled }}
+            - --external-api-services
+            - --storage-placement
+            - {{ printf "--storage-placement-release-namespace=%s" $storageNamespace | quote }}
+            - {{ printf "--storage-placement-backend-url=%s" (required "storageAPI.backendReader.url is required" .Values.storageAPI.backendReader.url) | quote }}
+            - --storage-placement-backend-credential-file=/var/run/gpustack/storage-placement/backend-api-key
+            - {{ printf "--storage-placement-backend-service-account=%s-storage-backend" $workerName | quote }}
+            - {{ printf "--storage-placement-probe-service-account=%s-storage-probe" $workerName | quote }}
+            - {{ printf "--storage-placement-receipt-service-account=%s-storage-unmounter" $workerName | quote }}
+            - {{ printf "--storage-placement-operator-service-account=%s" $workerName | quote }}
+            - --storage-placement-pod-namespace=$(KUBERNETES_POD_NAMESPACE)
+            - --storage-placement-pod-name=$(KUBERNETES_POD_NAME)
+            - --storage-placement-pod-uid=$(KUBERNETES_POD_UID)
+            - {{ printf "--kube-leader-election-namespace=%s" $storageNamespace | quote }}
+            - {{ printf "--kube-leader-election-id=%s" .Values.storageAPI.leaderLeaseName | quote }}
+            - {{ printf "--kube-leader-lease=%s" .Values.storageAPI.leaderLeaseDuration | quote }}
+            {{- end }}
             {{- with .Values.worker.extraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -107,6 +126,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            - name: KUBERNETES_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             - name: KUBERNETES_POD_NAMESPACE
               valueFrom:
                 fieldRef:
@@ -180,6 +203,11 @@ spec:
             - name: gpustack-cert-dir
               mountPath: /var/run/gpustack/certs
             {{- end }}
+            {{- if .Values.storageAPI.enabled }}
+            - name: storage-placement-backend-credential
+              mountPath: /var/run/gpustack/storage-placement
+              readOnly: true
+            {{- end }}
       volumes:
         - name: gpustack-data-dir
           hostPath:
@@ -189,5 +217,13 @@ spec:
         - name: gpustack-cert-dir
           secret:
             secretName: {{ include "gpustack-operator.worker.fullname" . }}-cert
+        {{- end }}
+        {{- if .Values.storageAPI.enabled }}
+        - name: storage-placement-backend-credential
+          secret:
+            secretName: {{ required "storageAPI.backendReader.credentialSecretName is required" .Values.storageAPI.backendReader.credentialSecretName }}
+            items:
+              - key: {{ required "storageAPI.backendReader.credentialSecretKey is required" .Values.storageAPI.backendReader.credentialSecretKey }}
+                path: backend-api-key
         {{- end }}
 {{- end }}

@@ -7,6 +7,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	"gpustack.ai/gpustack/pkg/extensionapi"
+	"gpustack.ai/gpustack/pkg/storageintent/placementread"
 	"gpustack.ai/gpustack/pkg/worker/extensionapis/worker"
 	"gpustack.ai/gpustack/pkg/worker/settings"
 )
@@ -22,6 +23,16 @@ var setups = []extensionapi.Setup{
 	new(worker.InstanceSSHPublicKeyHandler),
 	new(worker.InstanceTypeHandler),
 	new(worker.InstanceTypeFlavorHandler),
+}
+
+// ConfigureStoragePlacement is called only before Setup by the opt-in worker
+// composition, and changes the actual handler, not a detached test instance.
+func ConfigureStoragePlacement(reader *placementread.Reader) {
+	for _, setup := range setups {
+		if h, ok := setup.(*worker.InstanceHandler); ok {
+			h.Placement = reader
+		}
+	}
 }
 
 // Setup installs the extension api handlers.

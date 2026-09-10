@@ -3,8 +3,11 @@ package worker
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apiserver/pkg/registry/rest"
@@ -13,6 +16,7 @@ import (
 	worker "gpustack.ai/gpustack/api/worker/v1"
 	workercore "gpustack.ai/gpustack/api/worker/v1alpha1"
 	"gpustack.ai/gpustack/pkg/extensionapi"
+	"gpustack.ai/gpustack/pkg/storageintent/placementread"
 	"gpustack.ai/gpustack/pkg/utils/slicex"
 	"gpustack.ai/gpustack/pkg/worker/settings"
 )
@@ -29,6 +33,9 @@ const (
 type InstanceHandler struct {
 	extensionapi.ObjectInfo
 	extensionapi.CurdOperations
+	// Placement is injected only by the default-off runtime composition. A nil
+	// or unavailable reader never invents a projected storagePlacement.
+	Placement *placementread.Reader
 }
 
 func (h *InstanceHandler) SetupHandler(
@@ -103,6 +110,54 @@ func (h *InstanceHandler) New() runtime.Object {
 
 func (h *InstanceHandler) Destroy() {}
 
+// These wrappers run before the generic registry's dry-run early return as
+// well. The normal persisted path also repeats the fresh check in its advice.
+func (h *InstanceHandler) Create(ctx context.Context,
+	obj runtime.Object,
+	validate rest.ValidateObjectFunc,
+	opts *meta.CreateOptions) (runtime.Object,
+	error,
+) {
+	return h.CurdOperations.Create(ctx, obj, func(ctx context.Context, o runtime.Object) error {
+		if err := h.BeforeOnCreate(ctx, o.(*worker.Instance), nil); err != nil {
+			return err
+		}
+		if validate != nil {
+			return validate(ctx, o)
+		}
+		return nil
+	}, opts)
+}
+
+func (h *InstanceHandler) Update(ctx context.Context,
+	name string,
+	info rest.UpdatedObjectInfo,
+	createValidation rest.ValidateObjectFunc,
+	updateValidation rest.ValidateObjectUpdateFunc,
+	force bool,
+	opts *meta.UpdateOptions) (runtime.Object,
+	bool,
+	error,
+) {
+	return h.CurdOperations.Update(ctx, name, info, func(ctx context.Context, o runtime.Object) error {
+		if err := h.BeforeOnCreate(ctx, o.(*worker.Instance), nil); err != nil {
+			return err
+		}
+		if createValidation != nil {
+			return createValidation(ctx, o)
+		}
+		return nil
+	}, func(ctx context.Context, o, old runtime.Object) error {
+		if err := h.BeforeOnUpdate(ctx, o.(*worker.Instance), old.(*worker.Instance), nil); err != nil {
+			return err
+		}
+		if updateValidation != nil {
+			return updateValidation(ctx, o, old)
+		}
+		return nil
+	}, force, opts)
+}
+
 func (h *InstanceHandler) NewList() runtime.Object {
 	return &worker.InstanceList{}
 }
@@ -112,11 +167,51 @@ func (h *InstanceHandler) NewListForProxy() runtime.Object {
 }
 
 func (h *InstanceHandler) CastObjectTo(do *worker.Instance) (uo *workercore.Instance) {
-	return (*workercore.Instance)(do)
+	uo = &workercore.Instance{}
+	if worker.Convert_v1_Instance_To_v1alpha1_Instance(do, uo, nil) != nil {
+		return nil
+	}
+	uo.ObjectMeta = *do.ObjectMeta.DeepCopy()
+	uo.Status = *do.Status.DeepCopy()
+	return uo
 }
 
 func (h *InstanceHandler) CastObjectFrom(ctx context.Context, uo *workercore.Instance) (do *worker.Instance) {
-	return decorateObject(ctx, (*worker.Instance)(uo))
+	do = &worker.Instance{}
+	_ = worker.Convert_v1alpha1_Instance_To_v1_Instance(uo.DeepCopy(), do, nil)
+	if h.Placement != nil && uo.Spec.Volume.Persistent != nil {
+		current, err := h.Placement.Resolve(ctx, uo.Namespace, uo.Name, string(uo.UID))
+		if err == nil && current.Binding.ResourceVersion == uo.ResourceVersion {
+			do.Spec.StoragePlacement = current.Placement
+		}
+	}
+	return decorateObject(ctx, do)
+}
+
+func (h *InstanceHandler) BeforeOnCreate(_ context.Context, obj *worker.Instance, _ *ctrlcli.CreateOptions) error {
+	if obj.Spec.StoragePlacement != nil {
+		return apierrors.NewForbidden(worker.SchemeGroupVersionResource(_InstanceResource).GroupResource(), obj.Name, worker.ErrReadOnlyPlacement)
+	}
+	return nil
+}
+
+func (h *InstanceHandler) BeforeOnUpdate(ctx context.Context, obj, old *worker.Instance, _ *ctrlcli.UpdateOptions) error {
+	if !reflect.DeepEqual(obj.Spec.StoragePlacement, old.Spec.StoragePlacement) {
+		return apierrors.NewForbidden(worker.SchemeGroupVersionResource(_InstanceResource).GroupResource(), obj.Name, worker.ErrReadOnlyPlacement)
+	}
+	if old.Spec.StoragePlacement != nil {
+		if h.Placement == nil {
+			return apierrors.NewForbidden(worker.SchemeGroupVersionResource(_InstanceResource).GroupResource(), obj.Name, worker.ErrReadOnlyPlacement)
+		}
+		current, err := h.Placement.Resolve(ctx, old.Namespace, old.Name, string(old.UID))
+		if err != nil || current.Binding.ResourceVersion != old.ResourceVersion || !reflect.DeepEqual(current.Placement, old.Spec.StoragePlacement) {
+			return apierrors.NewForbidden(worker.SchemeGroupVersionResource(_InstanceResource).GroupResource(), obj.Name, worker.ErrReadOnlyPlacement)
+		}
+	}
+	// A server-derived unchanged echo is not a write or a Pod capability.
+	// The raw v1alpha1 conversion rejects any remaining non-nil value.
+	obj.Spec.StoragePlacement = nil
+	return nil
 }
 
 func decorateObject(ctx context.Context, inst *worker.Instance) *worker.Instance {

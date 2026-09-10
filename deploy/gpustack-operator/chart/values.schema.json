@@ -976,6 +976,12 @@
     "image": {
       "description": "Default operator image (shared by the worker and the device-manager). Each\ncomponent may override any of these keys via its own `image` block.",
       "properties": {
+        "digest": {
+          "default": "",
+          "description": "Exact digest. Required when storageAPI.enabled=true; deliberately empty\nuntil a compatible image is actually published.",
+          "title": "digest",
+          "type": "string"
+        },
         "pullPolicy": {
           "default": "IfNotPresent",
           "description": "Operator image pull policy.",
@@ -1664,6 +1670,203 @@
       },
       "required": [],
       "title": "node-feature-discovery",
+      "type": "object"
+    },
+    "storageAPI": {
+      "description": "Externally installed storage API contract. This is deliberately dark by\ndefault. Enabling it requires an explicit admission-runtime attestation and\nCA bundle; the operator Pod never receives an install credential from here.",
+      "properties": {
+        "admissionRuntimeReady": {
+          "default": false,
+          "type": "boolean"
+        },
+        "backendReader": {
+          "properties": {
+            "credentialSecretKey": {
+              "default": "api-key",
+              "minLength": 1,
+              "type": "string"
+            },
+            "credentialSecretName": {
+              "default": "",
+              "type": "string"
+            },
+            "url": {
+              "default": "",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "credentialSecretName",
+            "credentialSecretKey"
+          ],
+          "type": "object"
+        },
+        "caBundlePEM": {
+          "default": "",
+          "type": "string"
+        },
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "externalInstallOwnership": {
+          "default": false,
+          "description": "Do not render storage objects already owned by an externally applied signed install bundle.",
+          "type": "boolean"
+        },
+        "leaderLeaseDuration": {
+          "default": "15s",
+          "minLength": 2,
+          "type": "string"
+        },
+        "leaderLeaseName": {
+          "default": "worker.gpustack.ai",
+          "minLength": 1,
+          "type": "string"
+        },
+        "probe": {
+          "properties": {
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "mountRoot": {
+              "default": "/run/gpustack/storage-probe",
+              "minLength": 2,
+              "type": "string"
+            },
+            "resources": {
+              "required": [],
+              "type": "object"
+            },
+            "tolerations": {
+              "items": {
+                "required": [],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "enabled",
+            "mountRoot",
+            "resources",
+            "tolerations"
+          ],
+          "type": "object"
+        },
+        "releaseNamespace": {
+          "default": "",
+          "type": "string"
+        },
+        "topologyIdentity": {
+          "properties": {
+            "admissionCredentialSecretKey": {
+              "default": "api-key",
+              "minLength": 1,
+              "type": "string"
+            },
+            "admissionCredentialSecretName": {
+              "default": "",
+              "type": "string"
+            },
+            "clusterPublicID": {
+              "default": "",
+              "type": "string"
+            },
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "interval": {
+              "default": "15s",
+              "minLength": 2,
+              "type": "string"
+            },
+            "reconcileCredentialSecretKey": {
+              "default": "api-key",
+              "minLength": 1,
+              "type": "string"
+            },
+            "reconcileCredentialSecretName": {
+              "default": "",
+              "type": "string"
+            },
+            "tlsSecretName": {
+              "default": "",
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "clusterPublicID",
+            "admissionCredentialSecretName",
+            "admissionCredentialSecretKey",
+            "reconcileCredentialSecretName",
+            "reconcileCredentialSecretKey",
+            "tlsSecretName",
+            "interval"
+          ],
+          "type": "object"
+        },
+        "unmounter": {
+          "properties": {
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "journalDir": {
+              "default": "/var/lib/gpustack/storage-unmounter",
+              "minLength": 2,
+              "type": "string"
+            },
+            "kubeletRoot": {
+              "default": "/var/lib/kubelet",
+              "minLength": 2,
+              "type": "string"
+            },
+            "operationTimeout": {
+              "default": "10s",
+              "type": "string"
+            },
+            "resources": {
+              "required": [],
+              "type": "object"
+            },
+            "tolerations": {
+              "items": {
+                "required": [],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "enabled",
+            "kubeletRoot",
+            "journalDir",
+            "operationTimeout",
+            "resources",
+            "tolerations"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "enabled",
+        "admissionRuntimeReady",
+        "externalInstallOwnership",
+        "releaseNamespace",
+        "caBundlePEM",
+        "leaderLeaseName",
+        "leaderLeaseDuration",
+        "backendReader",
+        "topologyIdentity",
+        "probe",
+        "unmounter"
+      ],
+      "title": "storageAPI",
       "type": "object"
     },
     "worker": {

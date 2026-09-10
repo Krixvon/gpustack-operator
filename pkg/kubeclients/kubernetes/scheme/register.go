@@ -8,6 +8,7 @@
 package scheme
 
 import (
+	storageintentv1alpha1 "gpustack.ai/gpustack/api/storageintent/v1alpha1"
 	gpustackv1 "gpustack.ai/gpustack/api/v1"
 	workerv1 "gpustack.ai/gpustack/api/worker/v1"
 	workerv1alpha1 "gpustack.ai/gpustack/api/worker/v1alpha1"
@@ -52,6 +53,7 @@ var Codecs = serializer.NewCodecFactory(Scheme)
 var ParameterCodec = runtime.NewParameterCodec(Scheme)
 var localSchemeBuilder = runtime.SchemeBuilder{
 	workerv1alpha1.AddToScheme,
+	storageintentv1alpha1.AddToScheme,
 	gpustackv1.AddToScheme,
 	workerv1.AddToScheme,
 	admissionv1.AddToScheme,

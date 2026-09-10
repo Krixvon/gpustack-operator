@@ -1,0 +1,30 @@
+{
+  "contractVersion": 1,
+  "domain": "storage.gpustack.ai/NFSEndpoint/v1\u0000",
+  "encoding": "UTF-8 JSON object with exactly five camelCase keys sorted by ASCII, no whitespace, optional missing values rendered as null, no Unicode normalization or ASCII escaping, and mountOptions array order preserved",
+  "digest": "sha256: followed by lowercase SHA256 hex(domain UTF-8 bytes + canonical JSON UTF-8 bytes)",
+  "vectors": [
+    {
+      "projectedNFS": {
+        "server": "nfs.internal",
+        "share": "/exports/a",
+        "subDirectory": "prefix/org-a/${pvc.metadata.name}",
+        "mountPermissions": "0700",
+        "mountOptions": ["hard", "vers=4"]
+      },
+      "canonicalJSON": "{\"mountOptions\":[\"hard\",\"vers=4\"],\"mountPermissions\":\"0700\",\"server\":\"nfs.internal\",\"share\":\"/exports/a\",\"subDirectory\":\"prefix/org-a/${pvc.metadata.name}\"}",
+      "fingerprint": "sha256:66d82316cb40b38b760f375dca97a03bad68a162b0364d4bc9a67c851bbd7af3"
+    },
+    {
+      "projectedNFS": {
+        "server": "伺服器.example",
+        "share": "/共用",
+        "subDirectory": "org-b/${pvc.metadata.name}",
+        "mountPermissions": null,
+        "mountOptions": null
+      },
+      "canonicalJSON": "{\"mountOptions\":null,\"mountPermissions\":null,\"server\":\"伺服器.example\",\"share\":\"/共用\",\"subDirectory\":\"org-b/${pvc.metadata.name}\"}",
+      "fingerprint": "sha256:2cdc17870c981aabae97ea29eec12de6a72cd1ad6d174ec4df0893d3c889025d"
+    }
+  ]
+}

@@ -9,6 +9,7 @@
 ## Contents
 
 - [One binary, three subcommands](#one-binary-three-subcommands)
+- [Storage topology identity](#storage-topology-identity)
 - [Worker startup order matters](#worker-startup-order-matters)
 - [The worker gateway mirrors the cluster API, it does not embed it](#the-worker-gateway-mirrors-the-cluster-api-it-does-not-embed-it)
 - [Device plugins re-register on their own, once per kubelet restart](#device-plugins-re-register-on-their-own-once-per-kubelet-restart)
@@ -27,6 +28,14 @@
   default.
 - **`device-manager`** has subcommands `serve` / `detect` / `monitor`: it detects and monitors local
   accelerators, reports a `NodeFeature` + `Devices` CR, and runs the device-plugin allocator.
+
+## Storage topology identity
+
+The optional `storage-topology-admission` command validates the immutable storage Node identity
+label with a read-only, single-cluster Backend credential. The separate
+`storage-topology-reconciler` command is its only writer, with a distinct single-cluster credential
+and ServiceAccount. Both live in `pkg/storageintent/topologyidentity` and remain off unless
+`storageAPI.topologyIdentity.enabled` is explicitly set.
 
 ## Worker startup order matters
 

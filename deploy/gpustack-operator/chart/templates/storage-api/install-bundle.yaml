@@ -1,0 +1,267 @@
+{{- if and .Values.storageAPI.enabled (not .Values.storageAPI.externalInstallOwnership) }}
+{{- if not .Values.worker.enabled }}
+{{- fail "storageAPI requires worker.enabled=true so APIService and admission have a live endpoint" }}
+{{- end }}
+{{- if not .Values.storageAPI.admissionRuntimeReady }}
+{{- fail "storageAPI requires explicit admissionRuntimeReady=true; keep the API dark until handlers and identities are configured" }}
+{{- end }}
+{{- $ca := required "storageAPI.caBundlePEM is required" .Values.storageAPI.caBundlePEM }}
+{{- $releaseNamespace := default (include "gpustack-operator.namespace" .) .Values.storageAPI.releaseNamespace }}
+# storage.gpustack.ai/trusted-install-v1: eyJwZXJtaXR0ZWRHVlJzIjpbeyJhcGlWZXJzaW9uIjoiYXBpZXh0ZW5zaW9ucy5rOHMuaW8vdjEiLCJraW5kIjoiQ3VzdG9tUmVzb3VyY2VEZWZpbml0aW9uIiwicmVzb3VyY2UiOiJjdXN0b21yZXNvdXJjZWRlZmluaXRpb25zIiwic2NvcGUiOiJDbHVzdGVyIn0seyJhcGlWZXJzaW9uIjoiYXBpcmVnaXN0cmF0aW9uLms4cy5pby92MSIsImtpbmQiOiJBUElTZXJ2aWNlIiwicmVzb3VyY2UiOiJhcGlzZXJ2aWNlcyIsInNjb3BlIjoiQ2x1c3RlciJ9LHsiYXBpVmVyc2lvbiI6ImFkbWlzc2lvbnJlZ2lzdHJhdGlvbi5rOHMuaW8vdjEiLCJraW5kIjoiVmFsaWRhdGluZ1dlYmhvb2tDb25maWd1cmF0aW9uIiwicmVzb3VyY2UiOiJ2YWxpZGF0aW5nd2ViaG9va2NvbmZpZ3VyYXRpb25zIiwic2NvcGUiOiJDbHVzdGVyIn0seyJhcGlWZXJzaW9uIjoidjEiLCJraW5kIjoiUmVzb3VyY2VRdW90YSIsInJlc291cmNlIjoicmVzb3VyY2VxdW90YXMiLCJzY29wZSI6Ik5hbWVzcGFjZWQifSx7ImFwaVZlcnNpb24iOiJ2MSIsImtpbmQiOiJTZXJ2aWNlQWNjb3VudCIsInJlc291cmNlIjoic2VydmljZWFjY291bnRzIiwic2NvcGUiOiJOYW1lc3BhY2VkIn0seyJhcGlWZXJzaW9uIjoidjEiLCJraW5kIjoiU2VydmljZSIsInJlc291cmNlIjoic2VydmljZXMiLCJzY29wZSI6Ik5hbWVzcGFjZWQifSx7ImFwaVZlcnNpb24iOiJyYmFjLmF1dGhvcml6YXRpb24uazhzLmlvL3YxIiwia2luZCI6IlJvbGUiLCJyZXNvdXJjZSI6InJvbGVzIiwic2NvcGUiOiJOYW1lc3BhY2VkIn0seyJhcGlWZXJzaW9uIjoicmJhYy5hdXRob3JpemF0aW9uLms4cy5pby92MSIsImtpbmQiOiJSb2xlQmluZGluZyIsInJlc291cmNlIjoicm9sZWJpbmRpbmdzIiwic2NvcGUiOiJOYW1lc3BhY2VkIn0seyJhcGlWZXJzaW9uIjoicmJhYy5hdXRob3JpemF0aW9uLms4cy5pby92MSIsImtpbmQiOiJDbHVzdGVyUm9sZSIsInJlc291cmNlIjoiY2x1c3RlcnJvbGVzIiwic2NvcGUiOiJDbHVzdGVyIn0seyJhcGlWZXJzaW9uIjoicmJhYy5hdXRob3JpemF0aW9uLms4cy5pby92MSIsImtpbmQiOiJDbHVzdGVyUm9sZUJpbmRpbmciLCJyZXNvdXJjZSI6ImNsdXN0ZXJyb2xlYmluZGluZ3MiLCJzY29wZSI6IkNsdXN0ZXIifSx7ImFwaVZlcnNpb24iOiJhcHBzL3YxIiwia2luZCI6IkRlcGxveW1lbnQiLCJyZXNvdXJjZSI6ImRlcGxveW1lbnRzIiwic2NvcGUiOiJOYW1lc3BhY2VkIn0seyJhcGlWZXJzaW9uIjoiYXBwcy92MSIsImtpbmQiOiJEYWVtb25TZXQiLCJyZXNvdXJjZSI6ImRhZW1vbnNldHMiLCJzY29wZSI6Ik5hbWVzcGFjZWQifV0sInNjaGVtYVZlcnNpb24iOjF9
+{{ .Files.Get "files/storage-api-crds.yaml" }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: nfs-reachability-observations
+  namespace: {{ $releaseNamespace }}
+  labels:
+    {{- include "gpustack-operator.commonLabels" . | nindent 4 }}
+spec:
+  hard:
+    count/nfsreachabilityobservations.storage.gpustack.ai: "10000"
+---
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1.worker.gpustack.ai
+  labels:
+    {{- include "gpustack-operator.commonLabels" . | nindent 4 }}
+spec:
+  group: worker.gpustack.ai
+  version: v1
+  groupPriorityMinimum: 100
+  versionPriority: 100
+  insecureSkipTLSVerify: false
+  caBundle: {{ $ca | b64enc }}
+  service:
+    name: {{ include "gpustack-operator.worker.fullname" . }}
+    namespace: {{ include "gpustack-operator.namespace" . }}
+    port: 443
+---
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1.gpustack.ai
+  labels:
+    {{- include "gpustack-operator.commonLabels" . | nindent 4 }}
+spec:
+  group: gpustack.ai
+  version: v1
+  groupPriorityMinimum: 100
+  versionPriority: 100
+  insecureSkipTLSVerify: false
+  caBundle: {{ $ca | b64enc }}
+  service:
+    name: {{ include "gpustack-operator.worker.fullname" . }}
+    namespace: {{ include "gpustack-operator.namespace" . }}
+    port: 443
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: nfs-observation.storage.gpustack.ai
+webhooks:
+  - name: nfs-observation.storage.gpustack.ai
+    admissionReviewVersions: [v1]
+    failurePolicy: Fail
+    matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
+    sideEffects: None
+    timeoutSeconds: 5
+    clientConfig:
+      caBundle: {{ $ca | b64enc }}
+      service:
+        name: {{ include "gpustack-operator.worker.fullname" . }}
+        namespace: {{ include "gpustack-operator.namespace" . }}
+        path: /validate-storage-gpustack-ai-v1alpha1-nfsreachabilityobservation
+        port: 443
+    rules:
+      - operations: ["*"]
+        apiGroups: [storage.gpustack.ai]
+        apiVersions: [v1alpha1]
+        resources: [nfsreachabilityobservations, "nfsreachabilityobservations/*"]
+        scope: Namespaced
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: nfs-placement.storage.gpustack.ai
+webhooks:
+  - name: nfs-placement.storage.gpustack.ai
+    admissionReviewVersions: [v1]
+    failurePolicy: Fail
+    matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
+    sideEffects: None
+    timeoutSeconds: 5
+    clientConfig:
+      caBundle: {{ $ca | b64enc }}
+      service:
+        name: {{ include "gpustack-operator.worker.fullname" . }}
+        namespace: {{ include "gpustack-operator.namespace" . }}
+        path: /validate-storage-gpustack-ai-v1alpha1-nfsplacementsnapshot
+        port: 443
+    rules:
+      - operations: ["*"]
+        apiGroups: [storage.gpustack.ai]
+        apiVersions: [v1alpha1]
+        resources: [nfsplacementsnapshots, "nfsplacementsnapshots/*"]
+        scope: Namespaced
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: nfs-terminal-carriers.storage.gpustack.ai
+webhooks:
+  - name: nfs-terminal-carriers.storage.gpustack.ai
+    admissionReviewVersions: [v1]
+    failurePolicy: Fail
+    matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
+    sideEffects: None
+    timeoutSeconds: 5
+    clientConfig:
+      caBundle: {{ $ca | b64enc }}
+      service:
+        name: {{ include "gpustack-operator.worker.fullname" . }}
+        namespace: {{ include "gpustack-operator.namespace" . }}
+        path: /validate-storage-gpustack-ai-v1alpha1-nfsterminalcarriers
+        port: 443
+    rules:
+      - operations: ["*"]
+        apiGroups: [storage.gpustack.ai]
+        apiVersions: [v1alpha1]
+        resources: [nfsdetachintents, "nfsdetachintents/*", nfsunmountreceipts, "nfsunmountreceipts/*"]
+        scope: Namespaced
+  - name: nfs-terminal-preparation.storage.gpustack.ai
+    admissionReviewVersions: [v1]
+    failurePolicy: Fail
+    matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
+    sideEffects: None
+    timeoutSeconds: 5
+    clientConfig:
+      caBundle: {{ $ca | b64enc }}
+      service:
+        name: {{ include "gpustack-operator.worker.fullname" . }}
+        namespace: {{ include "gpustack-operator.namespace" . }}
+        path: /validate-storage-gpustack-ai-v1alpha1-nfsterminalcarriers
+        port: 443
+    rules:
+      - operations: ["*"]
+        apiGroups: [coordination.k8s.io]
+        apiVersions: [v1]
+        resources: [leases, "leases/*"]
+        scope: Namespaced
+    matchConditions:
+      - name: terminal-preparation-annotation
+        expression: >-
+          request.namespace == '{{ $releaseNamespace }}' &&
+          (request.userInfo.username == 'system:serviceaccount:{{ $releaseNamespace }}:{{ include "gpustack-operator.worker.fullname" . }}-storage-unmounter' ||
+           (request.operation != 'DELETE' && (object.metadata.name.startsWith('detach-') ||
+            (has(object.metadata.annotations) && 'storage.gpustack.ai/terminal-anchor' in object.metadata.annotations))) ||
+           (request.operation != 'CREATE' && (oldObject.metadata.name.startsWith('detach-') ||
+            (has(oldObject.metadata.annotations) && 'storage.gpustack.ai/terminal-anchor' in oldObject.metadata.annotations))))
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: placement-leases.storage.gpustack.ai
+webhooks:
+  - name: placement-leases.storage.gpustack.ai
+    admissionReviewVersions: [v1]
+    failurePolicy: Fail
+    matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
+    sideEffects: None
+    timeoutSeconds: 5
+    clientConfig:
+      caBundle: {{ $ca | b64enc }}
+      service:
+        name: {{ include "gpustack-operator.worker.fullname" . }}
+        namespace: {{ include "gpustack-operator.namespace" . }}
+        path: /validate-storage-gpustack-ai-placement-leases
+        port: 443
+    rules:
+      - operations: ["*"]
+        apiGroups: [coordination.k8s.io]
+        apiVersions: [v1]
+        resources: [leases, "leases/*"]
+        scope: Namespaced
+    matchConditions:
+      - name: protected-lease-name
+        expression: >-
+          request.name.startsWith('nfsplace-') ||
+          (request.operation == 'CREATE' && has(object.metadata.generateName) && object.metadata.generateName.startsWith('nfsplace-')) ||
+          (request.namespace == '{{ $releaseNamespace }}' && request.name == '{{ .Values.storageAPI.leaderLeaseName }}')
+  - name: probe-leases.storage.gpustack.ai
+    admissionReviewVersions: [v1]
+    failurePolicy: Fail
+    matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
+    sideEffects: None
+    timeoutSeconds: 5
+    clientConfig:
+      caBundle: {{ $ca | b64enc }}
+      service:
+        name: {{ include "gpustack-operator.worker.fullname" . }}
+        namespace: {{ include "gpustack-operator.namespace" . }}
+        path: /validate-storage-gpustack-ai-probe-leases
+        port: 443
+    rules:
+      - operations: ["*"]
+        apiGroups: [coordination.k8s.io]
+        apiVersions: [v1]
+        resources: [leases, "leases/*"]
+        scope: Namespaced
+    matchConditions:
+      # CREATE cannot be restricted by RBAC resourceNames. Match every Lease
+      # mutation by the dedicated probe SA, plus every protected name, so its
+      # namespaced mutation verbs cannot become an arbitrary-Lease bypass.
+      - name: protected-probe-lease-or-identity
+        expression: >-
+          request.namespace == '{{ $releaseNamespace }}' &&
+          (request.name.startsWith('nfsprobe-') ||
+           request.userInfo.username == 'system:serviceaccount:{{ $releaseNamespace }}:{{ include "gpustack-operator.worker.fullname" . }}-storage-probe')
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: instance-pods.storage.gpustack.ai
+webhooks:
+  - name: instance-pods.storage.gpustack.ai
+    admissionReviewVersions: [v1]
+    failurePolicy: Fail
+    matchPolicy: Exact
+    namespaceSelector: {}
+    objectSelector: {}
+    sideEffects: None
+    timeoutSeconds: 5
+    clientConfig:
+      caBundle: {{ $ca | b64enc }}
+      service:
+        name: {{ include "gpustack-operator.worker.fullname" . }}
+        namespace: {{ include "gpustack-operator.namespace" . }}
+        path: /validate-storage-gpustack-ai-instance-pods
+        port: 443
+    rules:
+      - operations: [CREATE, UPDATE]
+        apiGroups: [""]
+        apiVersions: [v1]
+        resources: [pods, pods/status, pods/ephemeralcontainers, pods/resize]
+        scope: Namespaced
+    matchConditions:
+      - name: instance-owner-or-fence
+        expression: >-
+          (has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(o, o.kind == 'Instance' && o.apiVersion.startsWith('worker.gpustack.ai/'))) ||
+          (oldObject != null && has(oldObject.metadata.ownerReferences) && oldObject.metadata.ownerReferences.exists(o, o.kind == 'Instance' && o.apiVersion.startsWith('worker.gpustack.ai/'))) ||
+          (has(object.metadata.annotations) && object.metadata.annotations.exists(k, k.startsWith('storage.gpustack.ai/'))) ||
+          (oldObject != null && has(oldObject.metadata.annotations) && oldObject.metadata.annotations.exists(k, k.startsWith('storage.gpustack.ai/')))
+{{- end }}

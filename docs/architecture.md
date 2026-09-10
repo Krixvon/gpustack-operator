@@ -32,6 +32,8 @@ chart.
 | `worker-gateway` | `pkg/workergateway` | not this chart; run it yourself, wherever the fleet view belongs | aggregates InstanceTypes and capacity across upstream clusters |
 | `device-manager` | `pkg/devicemanager` | this chart, as one DaemonSet per manufacturer | detects accelerators, maintains the `Devices` ledger, serves the device plugin |
 
+Optional storage topology processes protect Node identity with separate admission and writer credentials; see [Storage topology identity](architecture/internals.md#storage-topology-identity).
+
 Details, and the startup ordering the worker must keep, are in [Internals](architecture/internals.md).
 
 ## How it works: four stages

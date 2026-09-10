@@ -48,11 +48,13 @@ func init() {
 }
 
 type Worker struct {
-	RoutingPort     int32
-	RoutingCaBundle []byte
-	Manufacturers   []string
-	Manager         *manager.Manager
-	APIServer       *genericapiserver.GenericAPIServer
+	RoutingPort         int32
+	RoutingCaBundle     []byte
+	Manufacturers       []string
+	Manager             *manager.Manager
+	APIServer           *genericapiserver.GenericAPIServer
+	ExternalAPIServices bool
+	storagePlacement    *storagePlacementRuntime
 }
 
 // routingServiceReference is the system routing service the extension api services are fronted by.
@@ -94,7 +96,7 @@ func (w *Worker) Prepare(ctx context.Context) error {
 	}
 
 	// Install extension API services.
-	err = apis.InstallServices(ctx, lpCli, w.routingServiceReference(), w.RoutingCaBundle)
+	err = apis.InstallServices(ctx, lpCli, w.routingServiceReference(), w.RoutingCaBundle, w.ExternalAPIServices)
 	if err != nil {
 		return fmt.Errorf("install extension API services: %w", err)
 	}
@@ -157,6 +159,9 @@ func (w *Worker) Prepare(ctx context.Context) error {
 }
 
 func (w *Worker) Start(ctx context.Context) error {
+	if err := w.storagePlacement.wire(w); err != nil {
+		return err
+	}
 	cm := w.Manager.CtrlManager
 	mu := w.APIServer.Handler.NonGoRestfulMux
 
@@ -209,6 +214,10 @@ func (w *Worker) Start(ctx context.Context) error {
 
 	// Start.
 	gp := gox.GroupWithContextIn(ctx)
+	if w.storagePlacement != nil {
+		gp.Go(w.storagePlacement.leader.Run)
+		gp.Go(w.storagePlacement.run)
+	}
 	gp.Go(func(ctx context.Context) error {
 		// NB(thxCode): we start the manager after extension api is ready,
 		// which allows the controller to index the extension api resources.
@@ -251,7 +260,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	gp.Go(func(ctx context.Context) error {
 		klog.Info("starting extension API services ensurer")
 		err := apis.EnsureServices(ctx, system.LoopbackKubeClient.Get(),
-			w.routingServiceReference(), w.RoutingCaBundle)
+			w.routingServiceReference(), w.RoutingCaBundle, w.ExternalAPIServices)
 		w.deregisterOnTeardown()
 		if err != nil && ctx.Err() == nil {
 			return fmt.Errorf("ensure extension API services: %w", err)
@@ -274,6 +283,9 @@ func (w *Worker) Start(ctx context.Context) error {
 // replica's ensurer or the next boot keeps them served. Best effort and bounded: this must
 // never hold a shutdown up.
 func (w *Worker) deregisterOnTeardown() {
+	if w.ExternalAPIServices {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

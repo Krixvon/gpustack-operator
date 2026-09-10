@@ -32,14 +32,30 @@ func EnsureCRDs(ctx context.Context, cli kubernetes.Interface) error {
 	return api.EnsureCRDs(ctx, cli, apiCrdGetters)
 }
 
+func serviceGetters(externalAPIServices bool) []api.ServiceGetter {
+	if externalAPIServices {
+		return nil
+	}
+	return apiSvcGetters
+}
+
 // InstallServices installs the api services.
-func InstallServices(ctx context.Context, cli kubernetes.Interface, svc apireg.ServiceReference, ca []byte) error {
-	return api.InstallServices(ctx, cli, svc, ca, apiSvcGetters)
+func InstallServices(ctx context.Context, cli kubernetes.Interface, svc apireg.ServiceReference, ca []byte, externalAPIServices bool) error {
+	getters := serviceGetters(externalAPIServices)
+	if len(getters) == 0 {
+		return nil
+	}
+	return api.InstallServices(ctx, cli, svc, ca, getters)
 }
 
 // EnsureServices keeps the api services installed until the given context is done.
-func EnsureServices(ctx context.Context, cli kubernetes.Interface, svc apireg.ServiceReference, ca []byte) error {
-	return api.EnsureServices(ctx, cli, svc, ca, apiSvcGetters)
+func EnsureServices(ctx context.Context, cli kubernetes.Interface, svc apireg.ServiceReference, ca []byte, externalAPIServices bool) error {
+	getters := serviceGetters(externalAPIServices)
+	if len(getters) == 0 {
+		<-ctx.Done()
+		return nil
+	}
+	return api.EnsureServices(ctx, cli, svc, ca, getters)
 }
 
 // DeleteServicesBackedBy deletes the api services backed by a service in the given namespace —

@@ -220,6 +220,12 @@ func reflectType(p *types.Package, t *types.Type) *CRDTypeDefinition {
 
 	if props := schemeType(logger, nil, t, 0); props != nil {
 		props.Description = strings.Join(tm["comment"], "\n")
+		// KRIXVON-CUSTOM: opt-in root preservation lets a raw validating webhook
+		// reject unknown root fields instead of losing them to API-server pruning.
+		// Nested known object properties require their own field marker as usual.
+		if _, preserve := tm["preserveUnknownFields"]; preserve {
+			props.XPreserveUnknownFields = ptr.To(true)
+		}
 		crd.Spec.Versions[0].Schema.OpenAPIV3Schema = props
 	}
 
@@ -357,7 +363,7 @@ var (
 	knownMapTypes  = sets.New("atomic", "granular")
 	knownFormats   = sets.New("bsonobjectid", "uri", "email", "hostname", "ipv4", "ipv6",
 		"cidr", "mac", "uuid", "uuid3", "uuid4", "uuid5", "isbn", "isbn10", "isbn13", "creditcard",
-		"ssn", "hexcolor", "rgbcolor", "byte", "password", "date", "duration", "datetime")
+		"ssn", "hexcolor", "rgbcolor", "byte", "password", "date", "duration", "datetime", "date-time")
 	knownCelErrorReasons = sets.New(
 		apiext.FieldValueRequired,
 		apiext.FieldValueDuplicate,
@@ -497,6 +503,15 @@ func schemeType(logger klog.Logger, visited map[*types.Type]struct{}, t *types.T
 					for k := range subProps.Properties {
 						props.Properties[k] = subProps.Properties[k]
 					}
+					mm := map[string][]string{}
+					collectMarkers(mem.CommentLines, mm)
+					for _, val := range mm["validation"] {
+						for mk := range utils.ParseMarker(val) {
+							if mk == "inlineRequired" {
+								props.Required = append(props.Required, subProps.Required...)
+							}
+						}
+					}
 					continue
 				}
 
@@ -524,6 +539,7 @@ func schemeType(logger klog.Logger, visited map[*types.Type]struct{}, t *types.T
 				// +k8s:validation:format=
 				// +k8s:validation:pattern=
 				// +k8s:validation:preserveUnknownFields
+				// +k8s:validation:inlineRequired=true
 				// +k8s:validation:embeddedResource
 				// +k8s:validation:cel[?]:rule=
 				// +k8s:validation:cel[?]:rule>
@@ -725,6 +741,14 @@ func schemeType(logger klog.Logger, visited map[*types.Type]struct{}, t *types.T
 								logger.Error(nil, "unsupported preserveUnknownFields, must type with struct")
 							} else {
 								subProps.XPreserveUnknownFields = ptr.To(true)
+							}
+						case "preserveUnknownItemFields":
+							// KRIXVON-CUSTOM: opt-in object-item preservation permits
+							// strict admission to reject extras inside atomic arrays.
+							if !isSlice(mem.Type) || subProps.Items == nil || subProps.Items.Schema == nil || subProps.Items.Schema.Type != "object" {
+								logger.Error(nil, "unsupported preserveUnknownItemFields, must be a slice of objects")
+							} else {
+								subProps.Items.Schema.XPreserveUnknownFields = ptr.To(true)
 							}
 						case "embeddedResource":
 							if !isStruct(mem.Type) {
@@ -1122,6 +1146,11 @@ func collectMarkers(comments []string, into map[string][]string) {
 			}
 		case strings.HasPrefix(line, validationMarker):
 			if v := line[len(validationMarker):]; v != "" {
+				// KRIXVON-CUSTOM: ParseMarker requires '='; honor the documented
+				// bare preservation flag without changing the shared parser.
+				if v == "preserveUnknownFields" || v == "preserveUnknownItemFields" {
+					v += "=true"
+				}
 				if strings.HasPrefix(v, "cel[") {
 					into["cel"] = append(into["cel"], v)
 					continue

@@ -1,0 +1,17 @@
+api/storageintent/v1alpha1/nfs.go
+api/storageintent/v1alpha1/zz_generated.crds.go
+docs/storage-placement-admission-431-files.txt
+docs/storage-placement-admission-431.md
+docs/storage-placement-admission-generated.sha256
+gen/api/generator/cmd/crd-gen/generators/helper.go
+gen/api/generator/cmd/crd-gen/generators/storage_marker_test.go
+pkg/storageintent/observation/pruning_test.go
+pkg/storageintent/placementadmission/admission.go
+pkg/storageintent/placementadmission/admission_test.go
+pkg/storageintent/placementadmission/authority.go
+pkg/storageintent/placementadmission/configuration.go
+pkg/storageintent/placementadmission/json.go
+pkg/storageintent/placementadmission/pruning_test.go
+pkg/storageintent/placementadmission/spec.go
+pkg/storageintent/placementadmission/spec_test.go
+pkg/storageintent/placementadmission/types.go
