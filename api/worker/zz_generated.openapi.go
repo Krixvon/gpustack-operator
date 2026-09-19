@@ -4057,6 +4057,14 @@ func schema_gpustack_api_worker_v1alpha1_InstanceSpec(ref common.ReferenceCallba
 							Format:      "",
 						},
 					},
+					"nodeUID": {
+						SchemaProps: spec.SchemaProps{
+							Description: "NodeUID binds a node-pinned Instance to the immutable Kubernetes Node identity. It is optional for legacy pins. When present, NodeName is required and the controller selects only the operator-labelled Node with this UID.\n\nImmutable unless the Instance is stopped.",
+							MaxLength:   ptr.To[int64](128),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
 				},
 				Required: []string{"type", "image", "volume"},
 			},

@@ -1,0 +1,209 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	worker "gpustack.ai/gpustack/api/worker/v1"
+	workercore "gpustack.ai/gpustack/api/worker/v1alpha1"
+	"gpustack.ai/gpustack/pkg/nodefeature"
+	"gpustack.ai/gpustack/pkg/systemname"
+	workerctrl "gpustack.ai/gpustack/pkg/worker/controllers/worker"
+	"gpustack.ai/gpustack/pkg/workergateway/manager"
+)
+
+const admissionGroup = "nvidia-geforce-rtx-4090"
+
+func admissionFixture() (nodeAdmissionRequest, *core.Node, *worker.Devices, *worker.InstanceType) {
+	req := nodeAdmissionRequest{
+		Cluster: "cluster-b", NodeName: "worker-b", NodeUID: "uid-b",
+		InternalSKU: "generic-ln-x64-12c-39g-nvidia-geforce-rtx-4090-1d",
+		Accelerator: 1, CPUMillicores: 12000,
+		RAMBytes: 39 * 1024 * 1024 * 1024, LocalDiskBytes: 100 * 1024 * 1024 * 1024,
+	}
+	gpuName := nodefeature.GetAcceleratableResourceName("nvidia", workercore.DeviceAllocationModeExclusive)
+	node := &core.Node{
+		ObjectMeta: meta.ObjectMeta{Name: req.NodeName, UID: "uid-b", ResourceVersion: "11", Labels: map[string]string{
+			workerctrl.NodeUIDLabelKey: req.NodeUID, systemname.ManagedLabelKey: "true",
+			core.LabelOSStable: "linux", core.LabelArchStable: "amd64",
+			nodefeature.AcceleratableFeatureLabelPrefix + admissionGroup: "true",
+		}},
+		Status: core.NodeStatus{
+			Conditions: []core.NodeCondition{{Type: core.NodeReady, Status: core.ConditionTrue}},
+			Allocatable: core.ResourceList{
+				core.ResourceCPU:              resource.MustParse("24"),
+				core.ResourceMemory:           resource.MustParse("80Gi"),
+				core.ResourceEphemeralStorage: resource.MustParse("200Gi"),
+				gpuName:                       resource.MustParse("2"),
+			},
+		},
+	}
+	dev := &worker.Devices{
+		ObjectMeta: meta.ObjectMeta{Name: req.NodeName, ResourceVersion: "12", OwnerReferences: []meta.OwnerReference{{
+			APIVersion: "v1", Kind: "Node", Name: req.NodeName, UID: node.UID,
+		}}},
+		Status: workercore.DevicesStatus{Groups: []workercore.DevicesAllocationGroup{{
+			Manufacturer: "nvidia", ID: "geforce-rtx-4090",
+			Accelerators: []workercore.AcceleratorAllocation{
+				{ID: "gpu-a", Remaining: int32(nodefeature.ResourceMaxUnits)},
+				{ID: "gpu-b", Remaining: int32(nodefeature.ResourceMaxUnits)},
+			},
+		}}},
+	}
+	it := &worker.InstanceType{
+		ObjectMeta: meta.ObjectMeta{Name: req.InternalSKU, ResourceVersion: "13"},
+		Spec: workercore.InstanceTypeSpec{
+			Acceleratable: true, AcceleratorGroup: admissionGroup, OS: "linux", Arch: "amd64",
+			UnitResources: workercore.InstanceTypeUnitResources{CPU: "12", RAM: "39Gi"}, LocalStorage: "100Gi",
+		},
+		Status: workercore.InstanceTypeStatus{
+			Entrance: "queue", Phase: "Active", Detail: workercore.InstanceTypeDetail{Manufacturer: "nvidia"},
+			Accelerator: workercore.InstanceTypeResource{
+				Remaining: resource.MustParse("2"), OnceMaxRequest: resource.MustParse("2"),
+			},
+		},
+	}
+	return req, node, dev, it
+}
+
+func TestSchedulableNodeUnits(t *testing.T) {
+	req, node, dev, it := admissionFixture()
+	units, err := schedulableNodeUnits(req, node, dev, it, nil)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), units)
+
+	pod := &core.Pod{Spec: core.PodSpec{NodeName: node.Name, Containers: []core.Container{{
+		Name: "busy", Resources: core.ResourceRequirements{Requests: core.ResourceList{
+			core.ResourceCPU: resource.MustParse("15"),
+		}},
+	}}}}
+	units, err = schedulableNodeUnits(req, node, dev, it, []*core.Pod{pod})
+	require.NoError(t, err)
+	assert.Zero(t, units, "existing Pod requests exhaust the requested CPU shape")
+
+	node.Spec.Taints = []core.Taint{{Key: "maintenance", Effect: core.TaintEffectNoSchedule}}
+	units, err = schedulableNodeUnits(req, node, dev, it, nil)
+	require.NoError(t, err)
+	assert.Zero(t, units)
+	node.Spec.Taints = nil
+
+	dev.OwnerReferences[0].UID = "replaced-node"
+	_, err = schedulableNodeUnits(req, node, dev, it, nil)
+	assert.Error(t, err, "a stale Devices ledger must not prove the replacement Node")
+}
+
+func TestSchedulableNodeUnits_MultipleAccelerators(t *testing.T) {
+	req, node, dev, it := admissionFixture()
+	req.Accelerator = 2
+	req.CPUMillicores = 24000
+	req.RAMBytes = 78 * 1024 * 1024 * 1024
+	// The local disk ceiling is per Instance, not per accelerator.
+	units, err := schedulableNodeUnits(req, node, dev, it, nil)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), units)
+
+	req.LocalDiskBytes = 200 * 1024 * 1024 * 1024
+	_, err = schedulableNodeUnits(req, node, dev, it, nil)
+	assert.Error(t, err, "doubling the per-Instance local disk exceeds the SKU limit")
+}
+
+func TestSchedulableNodeUnits_AccountsForOvercommittedPods(t *testing.T) {
+	req, node, dev, it := admissionFixture()
+	// An accelerated Instance can request 100m CPU for scheduling while
+	// retaining a 12-core limit. Its full sold shape must reduce preflight.
+	pod := &core.Pod{Spec: core.PodSpec{NodeName: node.Name, Containers: []core.Container{{
+		Name: "instance", Resources: core.ResourceRequirements{
+			Requests: core.ResourceList{
+				core.ResourceCPU:              resource.MustParse("100m"),
+				core.ResourceMemory:           resource.MustParse("128Mi"),
+				core.ResourceEphemeralStorage: resource.MustParse("1Gi"),
+			},
+			Limits: core.ResourceList{
+				core.ResourceCPU:              resource.MustParse("12"),
+				core.ResourceMemory:           resource.MustParse("39Gi"),
+				core.ResourceEphemeralStorage: resource.MustParse("100Gi"),
+			},
+		},
+	}}}}
+	units, err := schedulableNodeUnits(req, node, dev, it, []*core.Pod{pod})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), units)
+
+	req.Accelerator = 2
+	req.CPUMillicores = 24000
+	req.RAMBytes = 78 * 1024 * 1024 * 1024
+	units, err = schedulableNodeUnits(req, node, dev, it, []*core.Pod{pod})
+	require.NoError(t, err)
+	assert.Zero(t, units, "the remaining node resources cannot serve another two-GPU Instance")
+}
+
+func TestSchedulableNodeUnits_CountsBoundPodsBeforeLedgerUpdate(t *testing.T) {
+	req, node, dev, it := admissionFixture()
+	gpuName := nodefeature.GetAcceleratableResourceName("nvidia", workercore.DeviceAllocationModeExclusive)
+	pod := &core.Pod{Spec: core.PodSpec{NodeName: node.Name, Containers: []core.Container{{
+		Name: "pending", Resources: core.ResourceRequirements{Requests: core.ResourceList{
+			gpuName: resource.MustParse("1"),
+		}},
+	}}}}
+	units, err := schedulableNodeUnits(req, node, dev, it, []*core.Pod{pod})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), units, "bound Pod is counted before Allocate updates Devices")
+
+	dev.Status.Groups[0].Accelerators[0].Remaining = 0
+	units, err = schedulableNodeUnits(req, node, dev, it, []*core.Pod{pod})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), units, "allocated Pod is not subtracted from Devices twice")
+}
+
+type admissionReader struct {
+	manager.Manager
+	objects map[string][]runtime.Object
+	errGVK  string
+}
+
+func (f *admissionReader) ListWorkerSnapshotStrict(_ context.Context, cluster string, gvk schema.GroupVersionKind, _ string) (manager.WorkerObjectSnapshot, error) {
+	if cluster != "cluster-b" || gvk.Kind == f.errGVK {
+		return manager.WorkerObjectSnapshot{}, errors.New("unavailable")
+	}
+	return manager.WorkerObjectSnapshot{Objects: f.objects[gvk.Kind], ResourceVersion: "100"}, nil
+}
+
+func TestNodeAdmissionEndpoint(t *testing.T) {
+	req, node, dev, it := admissionFixture()
+	reader := &admissionReader{objects: map[string][]runtime.Object{
+		"Node": {node}, "Devices": {dev}, "InstanceType": {it}, "Pod": {},
+	}}
+	service := &Service{Manager: reader}
+	body, err := json.Marshal(req)
+	require.NoError(t, err)
+	request := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		service.Index().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/nodeadmissions", strings.NewReader(string(body))))
+		return w
+	}
+	w := request()
+	require.Equal(t, http.StatusOK, w.Code)
+	var response nodeAdmissionResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	assert.Equal(t, req.NodeUID, response.NodeUID)
+	assert.Equal(t, int64(2), response.SchedulableUnits)
+	assert.Equal(t, "11", response.SourceVersions["node"])
+	assert.True(t, strings.HasPrefix(response.EvidenceDigest, "sha256:"))
+
+	reader.errGVK = "Pod"
+	assert.Equal(t, http.StatusServiceUnavailable, request().Code,
+		"a failed Pod list cannot be interpreted as an empty node")
+}

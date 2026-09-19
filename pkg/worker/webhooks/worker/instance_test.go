@@ -12,6 +12,7 @@ import (
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/utils/ptr"
 	ctrlcli "sigs.k8s.io/controller-runtime/pkg/client"
@@ -210,6 +211,8 @@ func TestInstanceWebhook_ValidateCreate_NodePin(t *testing.T) {
 		name string
 
 		nodeName   string
+		nodeUID    string
+		actualUID  string
 		nodeLabels map[string]string
 		nodeAbsent bool
 		stop       bool
@@ -218,6 +221,24 @@ func TestInstanceWebhook_ValidateCreate_NodePin(t *testing.T) {
 	}{
 		{
 			name: "no pin",
+		},
+		{
+			name:      "UID-bound pin matches the current node",
+			nodeName:  "node-1",
+			nodeUID:   "uid-1",
+			actualUID: "uid-1",
+		},
+		{
+			name:      "UID-bound pin rejects replacement node",
+			nodeName:  "node-1",
+			nodeUID:   "uid-1",
+			actualUID: "uid-2",
+			wantErr:   true,
+		},
+		{
+			name:    "UID without node name is invalid",
+			nodeUID: "uid-1",
+			wantErr: true,
 		},
 		{
 			name:     "pin to an existing node",
@@ -257,13 +278,14 @@ func TestInstanceWebhook_ValidateCreate_NodePin(t *testing.T) {
 			objs := []ctrlcli.Object{pinnedType(typeName)}
 			if c.nodeName != "" && !c.nodeAbsent {
 				objs = append(objs, &core.Node{
-					ObjectMeta: meta.ObjectMeta{Name: c.nodeName, Labels: c.nodeLabels},
+					ObjectMeta: meta.ObjectMeta{Name: c.nodeName, UID: types.UID(c.actualUID), Labels: c.nodeLabels},
 				})
 			}
 			w := newInstanceWebhook(objs...)
 
 			inst := webhookInstance("a", typeName)
 			inst.Spec.NodeName = c.nodeName
+			inst.Spec.NodeUID = c.nodeUID
 			inst.Spec.Stop = c.stop
 
 			_, err := w.ValidateCreate(context.Background(), inst)
@@ -277,9 +299,8 @@ func TestInstanceWebhook_ValidateCreate_NodePin(t *testing.T) {
 }
 
 // TestInstanceWebhook_ValidateUpdate_NodePin pins the node pin's mutability contract — frozen while
-// the Instance runs, free while it is stopped — and that no update path re-checks the node. A pin
-// whose node has since gone away still starts: the Pod then stays Pending with the scheduler's own
-// reason instead of the start being blocked.
+// the Instance runs, free while it is stopped. Legacy pins are not rechecked
+// on start; UID-bound pins reject replacement Nodes.
 func TestInstanceWebhook_ValidateUpdate_NodePin(t *testing.T) {
 	const typeName = "generic-type"
 
@@ -288,12 +309,34 @@ func TestInstanceWebhook_ValidateUpdate_NodePin(t *testing.T) {
 
 		oldNodeName string
 		newNodeName string
+		oldNodeUID  string
+		newNodeUID  string
+		actualUID   string
 		oldStop     bool
 		newStop     bool
 		nodeAbsent  bool
 
 		wantErr bool
 	}{
+		{
+			name:        "running instance cannot change node UID",
+			oldNodeName: "node-1",
+			newNodeName: "node-1",
+			oldNodeUID:  "uid-1",
+			newNodeUID:  "uid-2",
+			actualUID:   "uid-2",
+			wantErr:     true,
+		},
+		{
+			name:        "start rejects replacement of a UID-bound node",
+			oldNodeName: "node-1",
+			newNodeName: "node-1",
+			oldNodeUID:  "uid-1",
+			newNodeUID:  "uid-1",
+			actualUID:   "uid-2",
+			oldStop:     true,
+			wantErr:     true,
+		},
 		{
 			name:        "running instance cannot change the pin",
 			oldNodeName: "node-1",
@@ -333,19 +376,21 @@ func TestInstanceWebhook_ValidateUpdate_NodePin(t *testing.T) {
 			objs := []ctrlcli.Object{pinnedType(typeName)}
 			if !c.nodeAbsent {
 				objs = append(objs, &core.Node{
-					ObjectMeta: meta.ObjectMeta{Name: c.newNodeName},
+					ObjectMeta: meta.ObjectMeta{Name: c.newNodeName, UID: types.UID(c.actualUID)},
 				})
 			}
 			w := newInstanceWebhook(objs...)
 
 			instOld := webhookInstance("a", typeName)
 			instOld.Spec.NodeName = c.oldNodeName
+			instOld.Spec.NodeUID = c.oldNodeUID
 			instOld.Spec.Stop = c.oldStop
 			if c.oldStop {
 				instOld.Status.Phase = workerctrl.InstancePhaseStopped
 			}
 			inst := instOld.DeepCopy()
 			inst.Spec.NodeName = c.newNodeName
+			inst.Spec.NodeUID = c.newNodeUID
 			inst.Spec.Stop = c.newStop
 
 			_, err := w.ValidateUpdate(context.Background(), instOld, inst)

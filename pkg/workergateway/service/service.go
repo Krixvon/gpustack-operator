@@ -49,6 +49,8 @@ func (s *Service) Index() http.Handler {
 		HandlerFunc(s.handleListInstanceTypeFlavors)
 	r.Path("/instancetypes").Methods(http.MethodGet).
 		HandlerFunc(s.handleListInstanceTypes)
+	r.Path("/nodeadmissions").Methods(http.MethodPost).
+		HandlerFunc(s.handleNodeAdmission)
 	r.Path("/instances").Methods(http.MethodGet).
 		HandlerFunc(s.handleListInstances)
 	r.Path("/instancepersistentvolumetypes").Methods(http.MethodGet).

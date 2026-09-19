@@ -800,6 +800,13 @@ func getAcceleratorResources(devices []workercore.Devices, acceleratorKey string
 		}
 }
 
+// NodeExclusiveAcceleratorRemaining uses the same Devices-ledger calculation
+// as the InstanceType status, scoped to one node for gateway admission.
+func NodeExclusiveAcceleratorRemaining(dev workercore.Devices, acceleratorKey string) int64 {
+	exclusive, _, _, _ := getAcceleratorResources([]workercore.Devices{dev}, acceleratorKey)
+	return exclusive.Remaining.Value()
+}
+
 // poolPartitionView accumulates the pool's hardware-partition view card by card: the three scalar
 // terms plus the per-profile ledger. It keeps the capability-driven pass in one place, so that pass
 // reads as the one-level-up mirror of the node's partitionInstancesByProfile that it is.

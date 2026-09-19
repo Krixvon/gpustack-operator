@@ -946,3 +946,23 @@ func TestNodeCapacityReconciler_Reconcile(t *testing.T) {
 		assert.False(t, present, "unmanaged node not patched")
 	})
 }
+
+func TestNodeCapacityReconciler_NodeUIDLabel(t *testing.T) {
+	nd := acceleratableNode("node-uid", "nvidia-a10g", "1", "24Gi", true)
+	nd.UID = "current-uid"
+	nd.Labels[NodeUIDLabelKey] = "old-uid"
+	cli := ctrlfake.NewClientBuilder().WithScheme(scheme.Scheme).
+		WithObjects(nd).WithStatusSubresource(&core.Node{}).Build()
+	r := &NodeCapacityReconciler{Client: cli}
+	key := ctrlreconcile.Request{NamespacedName: ctrlcli.ObjectKey{Name: nd.Name}}
+	result, err := r.Reconcile(context.Background(), key)
+	require.NoError(t, err)
+	assert.True(t, result.Requeue)
+	current := new(core.Node)
+	require.NoError(t, cli.Get(context.Background(), ctrlcli.ObjectKey{Name: nd.Name}, current))
+	assert.Equal(t, "current-uid", current.Labels[NodeUIDLabelKey])
+
+	result, err = r.Reconcile(context.Background(), key)
+	require.NoError(t, err)
+	assert.False(t, result.Requeue)
+}

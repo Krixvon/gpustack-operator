@@ -551,6 +551,7 @@ func TestConvertPodFromInstance_NodePin(t *testing.T) {
 		name string
 
 		nodeName   string
+		nodeUID    string
 		nodeLabels map[string]string
 		nodeAbsent bool
 
@@ -558,6 +559,13 @@ func TestConvertPodFromInstance_NodePin(t *testing.T) {
 	}{
 		{
 			name: "unset pin renders no selector",
+		},
+		{
+			name:         "UID-bound pin includes immutable node identity",
+			nodeName:     "node-1",
+			nodeUID:      "uid-1",
+			nodeLabels:   map[string]string{core.LabelHostname: "node-1.internal"},
+			wantSelector: map[string]string{core.LabelHostname: "node-1.internal", NodeUIDLabelKey: "uid-1"},
 		},
 		{
 			name:         "hostname label equal to the object name",
@@ -602,6 +610,7 @@ func TestConvertPodFromInstance_NodePin(t *testing.T) {
 				Spec: workercore.InstanceSpec{
 					Type:     "generic-type",
 					NodeName: c.nodeName,
+					NodeUID:  c.nodeUID,
 					InstanceTemplate: workercore.InstanceTemplate{
 						Image: "img",
 						Resources: &workercore.InstanceResources{

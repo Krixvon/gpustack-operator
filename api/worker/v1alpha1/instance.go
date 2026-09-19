@@ -71,6 +71,15 @@ type InstanceSpec struct {
 	//
 	// +k8s:validation:maxLength=253
 	NodeName string `json:"nodeName,omitempty" protobuf:"bytes,8,opt,name=nodeName"`
+
+	// NodeUID binds a node-pinned Instance to the immutable Kubernetes Node identity.
+	// It is optional for legacy pins. When present, NodeName is required and the
+	// controller selects only the operator-labeled Node with this UID.
+	//
+	// Immutable unless the Instance is stopped.
+	//
+	// +k8s:validation:maxLength=128
+	NodeUID string `json:"nodeUID,omitempty" protobuf:"bytes,9,opt,name=nodeUID"`
 }
 
 // InstanceTemplate defines the template for the Instance to run.

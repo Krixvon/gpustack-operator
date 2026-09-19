@@ -55,6 +55,12 @@ type NodeCapacityReconciler struct {
 	Client ctrlcli.Client
 }
 
+// NodeUIDLabelKey is controlled by the operator and used by UID-bound Instance
+// placement. A replacement Node with the same name cannot inherit the old
+// Instance's selector. NodeRestriction prevents kubelets from setting it when
+// that admission plugin and the Node authorizer are enabled.
+const NodeUIDLabelKey = "node-restriction.kubernetes.io/gpustack-uid"
+
 var _ ctrlreconcile.Reconciler = (*NodeCapacityReconciler)(nil)
 
 func (r *NodeCapacityReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -73,6 +79,21 @@ func (r *NodeCapacityReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if nd.DeletionTimestamp != nil {
 		logger.V(3).Info("skip deleted node")
 		return ctrl.Result{}, nil
+	}
+
+	if kubemeta.IsLabeled(nd, systemname.ManagedLabelKey, "true") && nd.UID != "" &&
+		nd.Labels[NodeUIDLabelKey] != string(nd.UID) {
+		next := nd.DeepCopy()
+		if next.Labels == nil {
+			next.Labels = map[string]string{}
+		}
+		next.Labels[NodeUIDLabelKey] = string(nd.UID)
+		if err := r.Client.Update(ctx, next); err != nil {
+			return ctrl.Result{}, err
+		}
+		// Re-read after the label update so the capacity patch never operates on
+		// an older incarnation of this Node.
+		return ctrl.Result{Requeue: true}, nil
 	}
 
 	// Fetch the same-named Devices CR (one per node); it supplies the per-manufacturer

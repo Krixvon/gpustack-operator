@@ -923,6 +923,15 @@ message InstanceSpec {
   //
   // +k8s:validation:maxLength=253
   optional string nodeName = 8;
+
+  // NodeUID binds a node-pinned Instance to the immutable Kubernetes Node identity.
+  // It is optional for legacy pins. When present, NodeName is required and the
+  // controller selects only the operator-labelled Node with this UID.
+  //
+  // Immutable unless the Instance is stopped.
+  //
+  // +k8s:validation:maxLength=128
+  optional string nodeUID = 9;
 }
 
 // InstanceStatus defines the observed state of Instance.

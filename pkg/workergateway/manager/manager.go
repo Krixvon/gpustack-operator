@@ -520,6 +520,60 @@ func (wm *_Manager) IterateWorkers(
 	return nil
 }
 
+// WorkerObjectSnapshot is a consistent API list, including the list resource
+// version even when it contains no objects.
+type WorkerObjectSnapshot struct {
+	Objects         []runtime.Object
+	ResourceVersion string
+}
+
+// listConsistent reads a fresh collection. A ResourceVersion=0 cache read
+// has no freshness bound and cannot be used to claim sellable capacity.
+func listConsistent[T runtime.Object](ctx context.Context, lister _RuntimeObjectLister[T]) (WorkerObjectSnapshot, error) {
+	list, err := lister.List(ctx, meta.ListOptions{})
+	if err != nil {
+		return WorkerObjectSnapshot{}, err
+	}
+	accessor, err := kmeta.ListAccessor(list)
+	if err != nil {
+		return WorkerObjectSnapshot{}, err
+	}
+	snapshot := WorkerObjectSnapshot{ResourceVersion: accessor.GetResourceVersion()}
+	err = kmeta.EachListItem(list, func(obj runtime.Object) error {
+		snapshot.Objects = append(snapshot.Objects, obj)
+		return nil
+	})
+	return snapshot, err
+}
+
+// ListWorkerSnapshotStrict is a live read for decisions that cannot treat a
+// failed list as an empty list. In particular, node admission must observe
+// every Pod on the target worker before claiming spare CPU, RAM, or disk.
+func (wm *_Manager) ListWorkerSnapshotStrict(
+	ctx context.Context, cluster string, gvk schema.GroupVersionKind, namespace string,
+) (WorkerObjectSnapshot, error) {
+	wm.RLock()
+	wk, ok := wm.Workers[cluster]
+	if !ok {
+		wm.RUnlock()
+		return WorkerObjectSnapshot{}, fmt.Errorf("worker %q is not subscribed", cluster)
+	}
+	cli := wk.Client
+	wm.RUnlock()
+	switch gvk {
+	case core.SchemeGroupVersion.WithKind("Node"):
+		return listConsistent(ctx, cli.CoreV1().Nodes())
+	case core.SchemeGroupVersion.WithKind("Pod"):
+		return listConsistent(ctx, cli.CoreV1().Pods(namespace))
+	case worker.SchemeGroupVersionKind("Devices"):
+		return listConsistent(ctx, cli.WorkerV1().Devices())
+	case worker.SchemeGroupVersionKind("InstanceType"):
+		return listConsistent(ctx, cli.WorkerV1().InstanceTypes())
+	default:
+		return WorkerObjectSnapshot{}, fmt.Errorf("unsupported strict worker resource %s", gvk)
+	}
+}
+
 // WorkerEventTopic returns the topic.Topic used to publish and subscribe
 // WorkerEvent for the given GroupVersionKind.
 func WorkerEventTopic(gvk schema.GroupVersionKind) topic.Topic {

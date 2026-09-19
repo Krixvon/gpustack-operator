@@ -1095,6 +1095,11 @@ func crd_gpustack_api_worker_v1alpha1_Instance() *v1.CustomResourceDefinition {
 											Type:        "string",
 											MaxLength:   ptr.To[int64](253),
 										},
+										"nodeUID": {
+											Description: "NodeUID binds a node-pinned Instance to the immutable Kubernetes Node identity.\nIt is optional for legacy pins. When present, NodeName is required and the\ncontroller selects only the operator-labelled Node with this UID.\nImmutable unless the Instance is stopped.",
+											Type:        "string",
+											MaxLength:   ptr.To[int64](128),
+										},
 										"ports": {
 											Description: "Ports is the list of ports to expose from the Instance.",
 											Type:        "array",

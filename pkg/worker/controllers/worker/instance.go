@@ -635,9 +635,13 @@ func (r *InstanceReconciler) convertPodFromInstance(
 				if inst.Spec.NodeName == "" {
 					return nil
 				}
-				return map[string]string{
+				selector := map[string]string{
 					core.LabelHostname: r.getNodeHostname(ctx, inst.Spec.NodeName),
 				}
+				if inst.Spec.NodeUID != "" {
+					selector[NodeUIDLabelKey] = inst.Spec.NodeUID
+				}
+				return selector
 			}(),
 			Volumes: func() (vols []core.Volume) {
 				if inst.Spec.SSHPublicKey != nil {

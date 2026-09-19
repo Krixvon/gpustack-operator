@@ -42,6 +42,12 @@ type InstanceSpecApplyConfiguration struct {
 	//
 	// Immutable unless the Instance is stopped.
 	NodeName *string `json:"nodeName,omitempty"`
+	// NodeUID binds a node-pinned Instance to the immutable Kubernetes Node identity.
+	// It is optional for legacy pins. When present, NodeName is required and the
+	// controller selects only the operator-labelled Node with this UID.
+	//
+	// Immutable unless the Instance is stopped.
+	NodeUID *string `json:"nodeUID,omitempty"`
 }
 
 // InstanceSpecApplyConfiguration constructs a declarative configuration of the InstanceSpec type for use with
@@ -200,5 +206,13 @@ func (b *InstanceSpecApplyConfiguration) WithStop(value bool) *InstanceSpecApply
 // If called multiple times, the NodeName field is set to the value of the last call.
 func (b *InstanceSpecApplyConfiguration) WithNodeName(value string) *InstanceSpecApplyConfiguration {
 	b.NodeName = &value
+	return b
+}
+
+// WithNodeUID sets the NodeUID field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the NodeUID field is set to the value of the last call.
+func (b *InstanceSpecApplyConfiguration) WithNodeUID(value string) *InstanceSpecApplyConfiguration {
+	b.NodeUID = &value
 	return b
 }

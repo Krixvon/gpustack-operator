@@ -113,7 +113,7 @@ func (r *InstanceWebhook) ValidateCreate(ctx context.Context, obj runtime.Object
 		}
 		errs = append(errs, validateResourceRequests(instType, instRess)...)
 	}
-	nodeErr, err := r.validateNodePin(ctx, inst.Spec.NodeName)
+	nodeErr, err := r.validateNodePin(ctx, inst.Spec.NodeName, inst.Spec.NodeUID)
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +225,11 @@ func (r *InstanceWebhook) ValidateUpdate(ctx context.Context, oldObj, newObj run
 				field.NewPath("spec.nodeName"), "nodeName is immutable"),
 			)
 		}
+		if inst.Spec.NodeUID != instOld.Spec.NodeUID {
+			errs = append(errs, field.Forbidden(
+				field.NewPath("spec.nodeUID"), "nodeUID is immutable"),
+			)
+		}
 		if !kubemeta.DeepEqual(inst.Spec.AdditionalVolumes, instOld.Spec.AdditionalVolumes) {
 			errs = append(errs, field.Forbidden(
 				field.NewPath("spec.additionalVolumes"), "additionalVolumes is immutable"),
@@ -272,9 +277,19 @@ func (r *InstanceWebhook) ValidateUpdate(ctx context.Context, oldObj, newObj run
 					field.NewPath("spec.type"), inst.Spec.Type))
 			}
 		}
-		// The node pin is deliberately NOT re-validated here: it is checked once, on create, and a
+		// A UID-bound pin must still identify the same Node after a stop. Legacy pins are
+		// deliberately NOT re-validated here: they are checked once, on create, and a
 		// node that has since gone away makes the Pod stay Pending with the scheduler's own reason
 		// rather than block the start.
+		if inst.Spec.NodeUID != "" {
+			nodeErr, err := r.validateNodePin(ctx, inst.Spec.NodeName, inst.Spec.NodeUID)
+			if err != nil {
+				return nil, err
+			}
+			if nodeErr != nil {
+				errs = append(errs, nodeErr)
+			}
+		}
 		//
 		// The additional volumes are, though: unlike the node they are the Instance's own spec,
 		// editable while it is stopped, and a malformed entry yields a Pod the API server refuses on
@@ -549,7 +564,10 @@ func validateHostPathSource(hp *core.HostPathVolumeSource, fldPath *field.Path) 
 //
 // A rejection is returned as the *field.Error; a read failure that is not a plain "not found" is
 // returned as the error instead, so a transient API problem never becomes a permanent rejection.
-func (r *InstanceWebhook) validateNodePin(ctx context.Context, nodeName string) (*field.Error, error) {
+func (r *InstanceWebhook) validateNodePin(ctx context.Context, nodeName, nodeUID string) (*field.Error, error) {
+	if nodeUID != "" && nodeName == "" {
+		return field.Required(field.NewPath("spec.nodeName"), "nodeName is required with nodeUID"), nil
+	}
 	if nodeName == "" {
 		return nil, nil
 	}
@@ -582,6 +600,10 @@ func (r *InstanceWebhook) validateNodePin(ctx context.Context, nodeName string) 
 		}
 	}
 
+	if nodeUID != "" && string(nd.UID) != nodeUID {
+		return field.Invalid(field.NewPath("spec.nodeUID"), nodeUID,
+			"nodeUID does not match the current Node"), nil
+	}
 	return nil, nil
 }
 
