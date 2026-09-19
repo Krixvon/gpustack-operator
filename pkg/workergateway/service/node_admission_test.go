@@ -30,7 +30,7 @@ const admissionGroup = "nvidia-geforce-rtx-4090"
 func admissionFixture() (nodeAdmissionRequest, *core.Node, *worker.Devices, *worker.InstanceType) {
 	req := nodeAdmissionRequest{
 		Cluster: "cluster-b", NodeName: "worker-b", NodeUID: "uid-b",
-		InternalSKU: "generic-ln-x64-12c-39g-nvidia-geforce-rtx-4090-1d",
+		InternalSKU: "gpustack--generic-ln-x64-12c-39g--nvidia-geforce-rtx-4090-1d",
 		Accelerator: 1, CPUMillicores: 12000,
 		RAMBytes: 39 * 1024 * 1024 * 1024, LocalDiskBytes: 100 * 1024 * 1024 * 1024,
 	}
