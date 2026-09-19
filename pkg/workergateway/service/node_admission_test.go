@@ -29,7 +29,7 @@ const admissionGroup = "nvidia-geforce-rtx-4090"
 
 func admissionFixture() (nodeAdmissionRequest, *core.Node, *worker.Devices, *worker.InstanceType) {
 	req := nodeAdmissionRequest{
-		Cluster: "cluster-b", NodeName: "worker-b", NodeUID: "uid-b",
+		Cluster: "3", NodeName: "worker-b", NodeUID: "uid-b",
 		InternalSKU: "gpustack--generic-ln-x64-12c-39g--nvidia-geforce-rtx-4090-1d",
 		Accelerator: 1, CPUMillicores: 12000,
 		RAMBytes: 39 * 1024 * 1024 * 1024, LocalDiskBytes: 100 * 1024 * 1024 * 1024,
@@ -175,7 +175,7 @@ type admissionReader struct {
 }
 
 func (f *admissionReader) ListWorkerSnapshotStrict(_ context.Context, cluster string, gvk schema.GroupVersionKind, _ string) (manager.WorkerObjectSnapshot, error) {
-	if cluster != "cluster-b" || gvk.Kind == f.errGVK {
+	if cluster != "3" || gvk.Kind == f.errGVK {
 		return manager.WorkerObjectSnapshot{}, errors.New("unavailable")
 	}
 	return manager.WorkerObjectSnapshot{Objects: f.objects[gvk.Kind], ResourceVersion: "100"}, nil
@@ -202,6 +202,16 @@ func TestNodeAdmissionEndpoint(t *testing.T) {
 	assert.Equal(t, int64(2), response.SchedulableUnits)
 	assert.Equal(t, "11", response.SourceVersions["node"])
 	assert.True(t, strings.HasPrefix(response.EvidenceDigest, "sha256:"))
+	t.Logf("PAIRED_JSON=%s", w.Body.Bytes())
+
+	nameOnly := req
+	nameOnly.Cluster = "worker-cluster"
+	nameBody, err := json.Marshal(nameOnly)
+	require.NoError(t, err)
+	nameW := httptest.NewRecorder()
+	service.Index().ServeHTTP(nameW, httptest.NewRequest(http.MethodPost, "/nodeadmissions", strings.NewReader(string(nameBody))))
+	assert.Equal(t, http.StatusServiceUnavailable, nameW.Code,
+		"a display name cannot select the registered numeric worker")
 
 	reader.errGVK = "Pod"
 	assert.Equal(t, http.StatusServiceUnavailable, request().Code,

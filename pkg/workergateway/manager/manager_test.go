@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -113,6 +114,40 @@ func newTestManager(t *testing.T, rec *_ProbeRecorder) *_Manager {
 	require.NoError(t, err)
 
 	return m.(*_Manager)
+}
+
+func TestStrictSnapshotSelectsRegisteredNumericClusterID(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/nodes", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"NodeList","metadata":{"resourceVersion":"42"},"items":[]}`))
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cfg := &Config{
+		ConstructRestConfig: func(_, _ string) (*rest.Config, error) {
+			return &rest.Config{Host: srv.URL}, nil
+		},
+		ResyncPeriod: time.Minute,
+	}
+	m, err := cfg.Apply(ctx)
+	require.NoError(t, err)
+	wm := m.(*_Manager)
+	wm.IsServicesReady = func(context.Context, kubernetes.Interface) error { return nil }
+	require.NoError(t, wm.SubscribeWorker(ctx, "3", "token", nil, false))
+	defer wm.UnsubscribeWorker(ctx, "3")
+	require.Eventually(t, func() bool {
+		wm.RLock()
+		defer wm.RUnlock()
+		return wm.Workers["3"] != nil
+	}, time.Second, 10*time.Millisecond)
+
+	snapshot, err := wm.ListWorkerSnapshotStrict(ctx, "3", core.SchemeGroupVersion.WithKind("Node"), "")
+	require.NoError(t, err)
+	assert.Equal(t, "42", snapshot.ResourceVersion)
+	_, err = wm.ListWorkerSnapshotStrict(ctx, "worker-cluster", core.SchemeGroupVersion.WithKind("Node"), "")
+	require.ErrorContains(t, err, "not subscribed")
 }
 
 // TestSubscribeWorker_UnsubscribePendingStopsProbing guards gpustack#5947: unsubscribing a cluster
