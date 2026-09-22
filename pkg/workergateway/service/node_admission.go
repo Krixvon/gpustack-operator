@@ -202,11 +202,11 @@ func schedulableNodeUnits(
 		}
 	}
 	if !owned || len(dev.Status.Groups) == 0 || !instanceType.Spec.Acceleratable ||
-		instanceType.Spec.Inactive || instanceType.Status.Entrance == "" ||
+		instanceType.Status.Entrance == "" ||
 		!instanceType.Status.Detail.AcceleratorReady() {
 		return 0, errors.New("node devices or instance type admission is unavailable")
 	}
-	if instanceType.Status.Phase != "Active" {
+	if instanceType.Spec.Inactive || instanceType.Status.Phase != "Active" {
 		return 0, nil
 	}
 	unitCPU, cpuErr := resource.ParseQuantity(instanceType.Spec.UnitResources.CPU)

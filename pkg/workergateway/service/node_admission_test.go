@@ -170,15 +170,20 @@ func TestSchedulableNodeUnits_CountsBoundPodsBeforeLedgerUpdate(t *testing.T) {
 
 type admissionReader struct {
 	manager.Manager
-	objects map[string][]runtime.Object
-	errGVK  string
+	objects         map[string][]runtime.Object
+	errGVK          string
+	emptyVersionGVK string
 }
 
 func (f *admissionReader) ListWorkerSnapshotStrict(_ context.Context, cluster string, gvk schema.GroupVersionKind, _ string) (manager.WorkerObjectSnapshot, error) {
 	if cluster != "3" || gvk.Kind == f.errGVK {
 		return manager.WorkerObjectSnapshot{}, errors.New("unavailable")
 	}
-	return manager.WorkerObjectSnapshot{Objects: f.objects[gvk.Kind], ResourceVersion: "100"}, nil
+	version := "100"
+	if gvk.Kind == f.emptyVersionGVK {
+		version = ""
+	}
+	return manager.WorkerObjectSnapshot{Objects: f.objects[gvk.Kind], ResourceVersion: version}, nil
 }
 
 func TestNodeAdmissionEndpoint(t *testing.T) {
@@ -216,4 +221,93 @@ func TestNodeAdmissionEndpoint(t *testing.T) {
 	reader.errGVK = "Pod"
 	assert.Equal(t, http.StatusServiceUnavailable, request().Code,
 		"a failed Pod list cannot be interpreted as an empty node")
+}
+
+func TestNodeAdmissionInactiveType(t *testing.T) {
+	cases := []struct {
+		name             string
+		phase            string
+		wrongUID         bool
+		missingKind      string
+		failedKind       string
+		emptyVersionKind string
+		wantStatus       int
+	}{
+		{name: "inactive exact type", phase: "Inactive", wantStatus: http.StatusOK},
+		{name: "inactive desired state precedes status", phase: "Active", wantStatus: http.StatusOK},
+		{name: "wrong Node UID", phase: "Inactive", wrongUID: true, wantStatus: http.StatusServiceUnavailable},
+		{name: "missing Node", phase: "Inactive", missingKind: "Node", wantStatus: http.StatusServiceUnavailable},
+		{name: "missing Devices", phase: "Inactive", missingKind: "Devices", wantStatus: http.StatusServiceUnavailable},
+		{name: "missing InstanceType", phase: "Inactive", missingKind: "InstanceType", wantStatus: http.StatusServiceUnavailable},
+		{name: "failed Pod list", phase: "Inactive", failedKind: "Pod", wantStatus: http.StatusServiceUnavailable},
+		{name: "unversioned Pod list", phase: "Inactive", emptyVersionKind: "Pod", wantStatus: http.StatusServiceUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req, node, dev, it := admissionFixture()
+			req.LocalDiskBytes = 15 * 1024 * 1024 * 1024
+			it.Spec.LocalStorage = "15Gi"
+			it.Spec.Inactive = true
+			it.Status.Phase = tc.phase
+			if tc.wrongUID {
+				req.NodeUID = "replacement"
+			}
+			reader := &admissionReader{objects: map[string][]runtime.Object{
+				"Node": {node}, "Devices": {dev}, "InstanceType": {it}, "Pod": {},
+			}, errGVK: tc.failedKind, emptyVersionGVK: tc.emptyVersionKind}
+			delete(reader.objects, tc.missingKind)
+			body, err := json.Marshal(req)
+			require.NoError(t, err)
+			service := &Service{Manager: reader}
+			w := httptest.NewRecorder()
+			service.Index().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/nodeadmissions", strings.NewReader(string(body))))
+			require.Equal(t, tc.wantStatus, w.Code)
+			if tc.wantStatus != http.StatusOK {
+				return
+			}
+			var response nodeAdmissionResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+			assert.Zero(t, response.SchedulableUnits)
+			assert.Equal(t, req.NodeUID, response.NodeUID)
+			assert.Equal(t, req.InternalSKU, response.InternalSKU)
+			assert.Equal(t, req.LocalDiskBytes, response.LocalDiskBytes)
+			assert.Equal(t, it.ResourceVersion, response.SourceVersions["instanceType"])
+			require.Len(t, response.SourceVersions, 7)
+			for _, version := range response.SourceVersions {
+				assert.NotEmpty(t, version)
+			}
+			assert.True(t, strings.HasPrefix(response.EvidenceDigest, "sha256:"))
+		})
+	}
+}
+
+func TestNodeAdmissionInactiveToActiveReadsFreshState(t *testing.T) {
+	req, node, dev, it := admissionFixture()
+	it.Spec.Inactive = true
+	it.Status.Phase = "Inactive"
+	reader := &admissionReader{objects: map[string][]runtime.Object{
+		"Node": {node}, "Devices": {dev}, "InstanceType": {it}, "Pod": {},
+	}}
+	service := &Service{Manager: reader}
+	body, err := json.Marshal(req)
+	require.NoError(t, err)
+	read := func() nodeAdmissionResponse {
+		w := httptest.NewRecorder()
+		service.Index().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/nodeadmissions", strings.NewReader(string(body))))
+		require.Equal(t, http.StatusOK, w.Code)
+		var response nodeAdmissionResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		return response
+	}
+	assert.Zero(t, read().SchedulableUnits)
+	it.Spec.Inactive = false
+	it.Status.Phase = "Active"
+	it.ResourceVersion = "14"
+	active := read()
+	assert.Equal(t, int64(2), active.SchedulableUnits)
+	assert.Equal(t, "14", active.SourceVersions["instanceType"])
+	reader.errGVK = "Pod"
+	w := httptest.NewRecorder()
+	service.Index().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/nodeadmissions", strings.NewReader(string(body))))
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code, "a fresh read failure must not reuse prior zero or positive capacity")
 }
