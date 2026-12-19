@@ -186,27 +186,32 @@ func (s *Service) handleNodeAdmission(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, response)
 }
 
-// admissionToleratedTaintKeys lists the admin taint keys that keep other workloads off a node
-// without withholding the node from sale. krixvon.com/external marks a partner-hosted node: it
-// keeps platform Pods that are not admitted through Kueue off the machine, while Instance Pods
-// still reach it through the ResourceFlavor tolerations.
+// admissionToleratedTaints maps each admin taint key that keeps other workloads off a node,
+// without withholding the node from sale, to the one effect it is allowed with.
+// krixvon.com/external:NoSchedule marks a partner-hosted node: it keeps platform Pods that are not
+// admitted through Kueue off the machine, while Instance Pods still reach it through the
+// ResourceFlavor tolerations. The same key with NoExecute still withholds the node, because it
+// would evict the non-Kueue system Pods the node needs while the Devices ledger kept reporting
+// units.
 //
 // The list is deliberately explicit. The ResourceFlavor tolerations are Exists-everything, so
 // they alone would also tolerate the node.kubernetes.io condition taints (not-ready, unreachable,
 // memory-pressure, unschedulable) and any maintenance taint an admin sets to stop sales.
-var admissionToleratedTaintKeys = map[string]struct{}{
-	"krixvon.com/external": {},
+var admissionToleratedTaints = map[string]core.TaintEffect{
+	"krixvon.com/external": core.TaintEffectNoSchedule,
 }
 
 // taintWithholdsNode reports whether a node taint withholds the node from admission. Only
-// NoSchedule and NoExecute taints count. Such a taint is admitted only when its key is listed in
-// admissionToleratedTaintKeys and the ResourceFlavor tolerations that Instance Pods receive
-// tolerate it, so narrowing those tolerations withholds the node again.
+// NoSchedule and NoExecute taints count. Such a taint is admitted only when its key and effect
+// are listed in admissionToleratedTaints and the ResourceFlavor tolerations that Instance Pods
+// receive tolerate it. The toleration check reads the tolerations compiled into this binary; the
+// gpu-cloud server's embedded worker gateway and the in-cluster Operator that reconciles the live
+// flavors can run different commits, so a change to those tolerations must reach both.
 func taintWithholdsNode(taint *core.Taint) bool {
 	if taint.Effect != core.TaintEffectNoSchedule && taint.Effect != core.TaintEffectNoExecute {
 		return false
 	}
-	if _, ok := admissionToleratedTaintKeys[taint.Key]; !ok {
+	if effect, ok := admissionToleratedTaints[taint.Key]; !ok || effect != taint.Effect {
 		return true
 	}
 	for _, toleration := range workerctrl.ResourceFlavorTolerations() {

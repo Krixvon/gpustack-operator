@@ -180,11 +180,10 @@ func TestSchedulableNodeUnits_NodeTaints(t *testing.T) {
 		{name: "no taint", wantUnits: 2},
 		{name: "admin taint tolerated by the flavor", taints: []core.Taint{external}, wantUnits: 2},
 		{
-			name: "admin taint with NoExecute effect",
+			name: "admin taint key with NoExecute effect",
 			taints: []core.Taint{{
 				Key: "krixvon.com/external", Value: "true", Effect: core.TaintEffectNoExecute,
 			}},
-			wantUnits: 2,
 		},
 		{
 			name:   "not-ready condition taint",
@@ -205,12 +204,10 @@ func TestSchedulableNodeUnits_NodeTaints(t *testing.T) {
 			},
 		},
 		{
-			name: "cordoned",
-			taints: []core.Taint{
-				external, {Key: core.TaintNodeUnschedulable, Effect: core.TaintEffectNoSchedule},
-			},
-			unschedulable: true,
+			name:   "unschedulable condition taint",
+			taints: []core.Taint{{Key: core.TaintNodeUnschedulable, Effect: core.TaintEffectNoSchedule}},
 		},
+		{name: "cordoned", taints: []core.Taint{external}, unschedulable: true},
 		{name: "not ready", taints: []core.Taint{external}, notReady: true},
 	}
 	for _, tc := range cases {
