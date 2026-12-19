@@ -168,6 +168,66 @@ func TestSchedulableNodeUnits_CountsBoundPodsBeforeLedgerUpdate(t *testing.T) {
 	assert.Equal(t, int64(1), units, "allocated Pod is not subtracted from Devices twice")
 }
 
+func TestSchedulableNodeUnits_NodeTaints(t *testing.T) {
+	external := core.Taint{Key: "krixvon.com/external", Value: "true", Effect: core.TaintEffectNoSchedule}
+	cases := []struct {
+		name          string
+		taints        []core.Taint
+		unschedulable bool
+		notReady      bool
+		wantUnits     int64
+	}{
+		{name: "no taint", wantUnits: 2},
+		{name: "admin taint tolerated by the flavor", taints: []core.Taint{external}, wantUnits: 2},
+		{
+			name: "admin taint with NoExecute effect",
+			taints: []core.Taint{{
+				Key: "krixvon.com/external", Value: "true", Effect: core.TaintEffectNoExecute,
+			}},
+			wantUnits: 2,
+		},
+		{
+			name:   "not-ready condition taint",
+			taints: []core.Taint{{Key: core.TaintNodeNotReady, Effect: core.TaintEffectNoExecute}},
+		},
+		{
+			name:   "unreachable condition taint",
+			taints: []core.Taint{{Key: core.TaintNodeUnreachable, Effect: core.TaintEffectNoExecute}},
+		},
+		{
+			name:   "memory-pressure condition taint",
+			taints: []core.Taint{{Key: core.TaintNodeMemoryPressure, Effect: core.TaintEffectNoSchedule}},
+		},
+		{
+			name: "condition taint next to a tolerated admin taint",
+			taints: []core.Taint{
+				external, {Key: core.TaintNodeDiskPressure, Effect: core.TaintEffectNoSchedule},
+			},
+		},
+		{
+			name: "cordoned",
+			taints: []core.Taint{
+				external, {Key: core.TaintNodeUnschedulable, Effect: core.TaintEffectNoSchedule},
+			},
+			unschedulable: true,
+		},
+		{name: "not ready", taints: []core.Taint{external}, notReady: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req, node, dev, it := admissionFixture()
+			node.Spec.Taints = tc.taints
+			node.Spec.Unschedulable = tc.unschedulable
+			if tc.notReady {
+				node.Status.Conditions[0].Status = core.ConditionFalse
+			}
+			units, err := schedulableNodeUnits(req, node, dev, it, nil)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantUnits, units)
+		})
+	}
+}
+
 type admissionReader struct {
 	manager.Manager
 	objects         map[string][]runtime.Object
