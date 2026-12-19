@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	componentresource "k8s.io/component-helpers/resource"
+	klog "k8s.io/klog/v2"
 
 	worker "gpustack.ai/gpustack/api/worker/v1"
 	workercore "gpustack.ai/gpustack/api/worker/v1alpha1"
@@ -185,6 +186,37 @@ func (s *Service) handleNodeAdmission(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, response)
 }
 
+// admissionToleratedTaintKeys lists the admin taint keys that keep other workloads off a node
+// without withholding the node from sale. krixvon.com/external marks a partner-hosted node: it
+// keeps platform Pods that are not admitted through Kueue off the machine, while Instance Pods
+// still reach it through the ResourceFlavor tolerations.
+//
+// The list is deliberately explicit. The ResourceFlavor tolerations are Exists-everything, so
+// they alone would also tolerate the node.kubernetes.io condition taints (not-ready, unreachable,
+// memory-pressure, unschedulable) and any maintenance taint an admin sets to stop sales.
+var admissionToleratedTaintKeys = map[string]struct{}{
+	"krixvon.com/external": {},
+}
+
+// taintWithholdsNode reports whether a node taint withholds the node from admission. Only
+// NoSchedule and NoExecute taints count. Such a taint is admitted only when its key is listed in
+// admissionToleratedTaintKeys and the ResourceFlavor tolerations that Instance Pods receive
+// tolerate it, so narrowing those tolerations withholds the node again.
+func taintWithholdsNode(taint *core.Taint) bool {
+	if taint.Effect != core.TaintEffectNoSchedule && taint.Effect != core.TaintEffectNoExecute {
+		return false
+	}
+	if _, ok := admissionToleratedTaintKeys[taint.Key]; !ok {
+		return true
+	}
+	for _, toleration := range workerctrl.ResourceFlavorTolerations() {
+		if toleration.ToleratesTaint(klog.Background(), taint, false) {
+			return false
+		}
+	}
+	return true
+}
+
 func schedulableNodeUnits(
 	req nodeAdmissionRequest, node *core.Node, dev *worker.Devices,
 	instanceType *worker.InstanceType, pods []*core.Pod,
@@ -253,8 +285,8 @@ func schedulableNodeUnits(
 	if !ready || node.Spec.Unschedulable {
 		return 0, nil
 	}
-	for _, taint := range node.Spec.Taints {
-		if taint.Effect == core.TaintEffectNoSchedule || taint.Effect == core.TaintEffectNoExecute {
+	for i := range node.Spec.Taints {
+		if taintWithholdsNode(&node.Spec.Taints[i]) {
 			return 0, nil
 		}
 	}
