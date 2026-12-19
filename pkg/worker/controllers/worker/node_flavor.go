@@ -186,10 +186,7 @@ func (r *NodeFlavorReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			Labels: labels,
 		},
 		Spec: kueue.ResourceFlavorSpec{
-			// Tolerate every taint so a workload routed here by quota is never held
-			// back by a node taint; node eligibility is governed by nodeLabels (the
-			// managed mark + feature key + os/arch), not by taints.
-			Tolerations: []core.Toleration{{Operator: core.TolerationOpExists}},
+			Tolerations: ResourceFlavorTolerations(),
 			NodeLabels:  nodeLabels,
 		},
 	}
@@ -286,6 +283,17 @@ func syncNodeFlavorNotes(rf *kueue.ResourceFlavor, want map[string]string) bool 
 	}
 	systemmeta.NoteResource(rf, _ResourceFlavorResType, want)
 	return true
+}
+
+// ResourceFlavorTolerations returns the tolerations every node-fed ResourceFlavor carries, which
+// Kueue copies onto each Pod it admits through the flavor. The flavor tolerates every taint so a
+// workload routed here by quota is never held back by a node taint; node eligibility is governed
+// by nodeLabels (the managed mark + feature key + os/arch), not by taints. Node admission in the
+// worker gateway reads this list too, so within one binary it is the single source. The gpu-cloud
+// server's embedded worker gateway and the in-cluster Operator that reconciles the live flavors can
+// run different commits, so a change here must be deployed to both. Each call returns a new slice.
+func ResourceFlavorTolerations() []core.Toleration {
+	return []core.Toleration{{Operator: core.TolerationOpExists}}
 }
 
 // matchNodeFlavor returns the node's flavor whose name equals flavorName, or nil
