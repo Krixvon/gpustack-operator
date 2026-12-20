@@ -81,6 +81,8 @@ connection; see [Settings](../settings.md) for what is configured through the `S
 |---|---|---|
 | `--manufacturer` | all nine | which manufacturers to detect |
 | `--disable-applications` | none | applications to skip installing, or `*` for all. See [Installation Modes](../architecture/installation-modes.md) |
+| `--platform-node-label` | `node-restriction.kubernetes.io/krixvon-platform=true`, or `$GPUSTACK_PLATFORM_NODE_LABEL` | the `<key>=<value>` label every application the worker installs requires through a required node affinity (chart value `global.platformNodeAffinity`); empty disables it. The install is refused while no node carries the label, and a migration of the legacy per-application releases is refused while it is disabled. Label the platform nodes before turning it on |
+| `--device-manager-namespaces` | the system namespace, or `$GPUSTACK_DEVICE_MANAGER_NAMESPACES` | the namespaces searched, each on its own and in order, for a node's device-manager Pods; never a cluster-wide label search. Chart value `worker.deviceManagerNamespaces` adds to the release namespace and grants the Role to read their Pods |
 | `--secure-port` | `31443` | the HTTPS port |
 | `--bind-address` | `0.0.0.0` | the address to serve on |
 | `--cert-dir` | — | where `tls.crt` and `tls.key` are |

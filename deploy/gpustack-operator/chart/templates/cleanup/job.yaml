@@ -25,6 +25,11 @@ spec:
     spec:
       restartPolicy: Never
       serviceAccountName: {{ include "gpustack-operator.fullname" . }}-cleanup
+      {{- /* The hook runs with cluster-wide rights, so it stays on the platform nodes too. */}}
+      {{- with include "gpustack-operator.platformAffinity" (dict "global" .Values.global) }}
+      affinity:
+        {{- . | nindent 8 }}
+      {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- range . }}

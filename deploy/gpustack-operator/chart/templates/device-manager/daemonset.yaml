@@ -53,6 +53,15 @@ spec:
       nodeSelector:
         # Rely on NFD to label nodes carrying this manufacturer's PCI vendor.
         feature.node.kubernetes.io/pci-{{ $identity.pciVendorID }}.present: "true"
+      {{- /*
+        The platform node requirement is merged in here, not into the nodeSelector above, so that
+        an affinity a user sets is kept and the requirement still holds on every term of it.
+      */}}
+      {{- with include "gpustack-operator.platformAffinity"
+            (dict "affinity" $root.Values.deviceManager.affinity "global" $root.Values.global) }}
+      affinity:
+        {{- . | nindent 8 }}
+      {{- end }}
       serviceAccountName: {{ $name }}
       priorityClassName: system-cluster-critical
       {{- with $root.Values.deviceManager.tolerations }}

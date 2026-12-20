@@ -82,6 +82,9 @@ spec:
             {{- if .Values.global.manufacturers }}
             - --manufacturer={{ keys .Values.global.manufacturers | sortAlpha | join "," }}
             {{- end }}
+            {{- with .Values.worker.deviceManagerNamespaces }}
+            - --device-manager-namespaces={{ include "gpustack-operator.worker.deviceManagerNamespaces" $ }}
+            {{- end }}
             {{- with .Values.worker.disableApplications }}
             # One flag carrying the whole list: the flag accumulates across occurrences, so a
             # second one could only ever disable more.

@@ -34,6 +34,7 @@ func operatorChartValuesContext(overrides map[string]any) map[string]any {
 		"ComponentSwitches":      componentSwitches(sets.New[string]()),
 		"Namespace":              SystemNamespaceName,
 		"Release":                gpustackOperatorReleaseName,
+		"PlatformNodeAffinity":   defaultPlatformNodeRequirement(),
 	}
 	for k, v := range overrides {
 		data[k] = v

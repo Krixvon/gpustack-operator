@@ -1,0 +1,18 @@
+diff --git a/templates/manager/manager.yaml b/templates/manager/manager.yaml
+index 27ba1fdf..63358a7b 100644
+--- a/templates/manager/manager.yaml
++++ b/templates/manager/manager.yaml
+@@ -108,6 +108,13 @@ spec:
+       nodeSelector:
+         {{- toYaml . | nindent 8 }}
+       {{- end }}
++      {{- /* GPUStack: an affinity for the controller manager, which upstream renders none of,
++        carrying global.platformNodeAffinity merged into controllerManager.affinity — see the
++        parent chart's "gpustack-operator.platformAffinity" helper. */}}
++      {{- with include "gpustack-operator.platformAffinity" (dict "affinity" .Values.controllerManager.affinity "global" .Values.global) }}
++      affinity:
++        {{- . | nindent 8 }}
++      {{- end }}
+       {{- with .Values.controllerManager.tolerations }}
+       tolerations:
+         {{- toYaml . | nindent 8 }}

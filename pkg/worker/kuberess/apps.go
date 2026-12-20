@@ -77,6 +77,11 @@ const applicationInstallLockName = "applications.worker.gpustack.ai"
 
 // InstallApplications installs applications, one replica at a time.
 func InstallApplications(ctx context.Context, manufacturers []string) error {
+	platform, err := newPlatformNodeRequirement(system.PlatformNodeLabel.Get())
+	if err != nil {
+		return err
+	}
+
 	gvc := map[string]any{
 		"ContainerRegistry":  settings.ContainerRegistry.ShouldValueFromRemote(ctx),
 		"ContainerNamespace": settings.ContainerNamespace.ShouldValueFromRemote(ctx),
@@ -89,6 +94,9 @@ func InstallApplications(ctx context.Context, manufacturers []string) error {
 		}(),
 		"ImagePullPolicy": settings.ImagePullPolicy.ShouldValueFromRemote(ctx),
 		"Manufacturers":   manufacturers,
+		// The required node affinity of every installed application, see
+		// checkPlatformPlacement for when it refuses the install.
+		"PlatformNodeAffinity": platform,
 	}
 
 	disable := system.DisableApplications.Get()
