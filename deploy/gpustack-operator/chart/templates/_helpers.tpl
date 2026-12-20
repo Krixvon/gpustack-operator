@@ -263,3 +263,62 @@ true
 true
 {{- end -}}
 {{- end -}}
+
+{{/*
+Merge the platform node requirement (`global.platformNodeAffinity`) into one workload's affinity.
+Every workload this release deploys renders its affinity through here — the device-managers and,
+through a patch of each vendored subchart, Kueue, Node Feature Discovery and both CSI drivers — so
+one switch keeps all of them off the nodes that do not carry the platform label.
+
+Input: (dict "affinity" <the workload's own affinity, or nil> "global" <.Values.global>).
+Output: the merged affinity as YAML, or "" when there is nothing to render.
+
+The requirement is one `In` expression appended to EVERY required node selector term, because
+the terms are ORed: adding it as a term of its own would admit any node that matches either.
+A workload without a required node affinity gets a single term holding only the requirement.
+Everything else in the affinity — preferences, pod (anti-)affinity — is kept as given.
+*/}}
+{{- define "gpustack-operator.platformAffinity" -}}
+{{- $affinity := deepCopy (default (dict) .affinity) -}}
+{{- $global := default (dict) .global -}}
+{{- $platform := default (dict) (get $global "platformNodeAffinity") -}}
+{{- if and (get $platform "enabled") (get $platform "key") -}}
+{{- $values := default (list) (get $platform "values") -}}
+{{- if not $values -}}
+{{- fail "global.platformNodeAffinity.values must name at least one label value when enabled" -}}
+{{- end -}}
+{{- $requirement := dict "key" (get $platform "key") "operator" "In" "values" $values -}}
+{{- $nodeAffinity := default (dict) (get $affinity "nodeAffinity") -}}
+{{- $required := default (dict) (get $nodeAffinity "requiredDuringSchedulingIgnoredDuringExecution") -}}
+{{- $terms := default (list) (get $required "nodeSelectorTerms") -}}
+{{- if not $terms -}}
+{{- $terms = list (dict) -}}
+{{- end -}}
+{{- $merged := list -}}
+{{- range $terms -}}
+{{- $term := deepCopy . -}}
+{{- $_ := set $term "matchExpressions" (append (default (list) (get $term "matchExpressions")) $requirement) -}}
+{{- $merged = append $merged $term -}}
+{{- end -}}
+{{- $_ := set $required "nodeSelectorTerms" $merged -}}
+{{- $_ := set $nodeAffinity "requiredDuringSchedulingIgnoredDuringExecution" $required -}}
+{{- $_ := set $affinity "nodeAffinity" $nodeAffinity -}}
+{{- end -}}
+{{- if $affinity -}}
+{{- toYaml $affinity -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The namespaces the worker looks for device-manager Pods in, comma separated: this release's own
+first, so its DaemonSets are preferred, then `worker.deviceManagerNamespaces` without repeats.
+*/}}
+{{- define "gpustack-operator.worker.deviceManagerNamespaces" -}}
+{{- $namespaces := list (include "gpustack-operator.namespace" .) -}}
+{{- range .Values.worker.deviceManagerNamespaces -}}
+{{- if not (has . $namespaces) -}}
+{{- $namespaces = append $namespaces . -}}
+{{- end -}}
+{{- end -}}
+{{- join "," $namespaces -}}
+{{- end -}}

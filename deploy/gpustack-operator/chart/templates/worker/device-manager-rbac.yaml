@@ -1,0 +1,47 @@
+{{- if and .Values.worker.enabled .Values.worker.deviceManagerNamespaces }}
+{{- /*
+  The worker reads the device-manager Pods of every namespace it searches (the metrics
+  subresource of an Instance asks the node's device-manager for its accelerators). A Role per
+  namespace states that need where it is used, so it survives the worker's ClusterRoleBinding
+  being narrowed.
+*/}}
+{{- $root := . }}
+{{- range $namespace := splitList "," (include "gpustack-operator.worker.deviceManagerNamespaces" $root) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "gpustack-operator.worker.fullname" $root }}-device-manager-reader
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "gpustack-operator.worker.labels" $root | nindent 4 }}
+  {{- with $root.Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "gpustack-operator.worker.fullname" $root }}-device-manager-reader
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "gpustack-operator.worker.labels" $root | nindent 4 }}
+  {{- with $root.Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "gpustack-operator.worker.fullname" $root }}
+    namespace: {{ include "gpustack-operator.namespace" $root }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "gpustack-operator.worker.fullname" $root }}-device-manager-reader
+{{- end }}
+{{- end }}

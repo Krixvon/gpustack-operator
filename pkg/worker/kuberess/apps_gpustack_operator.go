@@ -91,6 +91,10 @@ func installGPUStackOperator(
 	if err != nil {
 		return fmt.Errorf("detect legacy application releases: %w", err)
 	}
+	platform, _ := valuesContext["PlatformNodeAffinity"].(platformNodeRequirement)
+	if err = checkPlatformPlacement(ctx, helmCli.KubeClientSet(), platform, takeOwnership); err != nil {
+		return err
+	}
 	if takeOwnership {
 		klog.Info("adopting the objects of the legacy per-application releases")
 	}
@@ -232,8 +236,22 @@ func hasLegacyApplicationRelease(ctx context.Context, cli kubernetes.Interface, 
 // The pull policy goes onto global.imagePullPolicy, which reaches the subcharts too; the
 // parent's own image.pullPolicy never does.
 const gpustackOperatorChartTemplate = `
-{{- if or $.ContainerRegistry (not $.ImageRepository) $.ImagePullPolicy $.ImagePullSecrets $.ManufacturerIdentities }}
 global:
+  {{- /*
+    Always stated, enabled or not: the chart enables the requirement by default, so an overlay
+    silent about it would leave a worker started without it pinning every application anyway.
+  */}}
+  {{- with $.PlatformNodeAffinity }}
+  platformNodeAffinity:
+    enabled: {{ .Enabled }}
+    {{- if .Enabled }}
+    key: {{ .Key | quote }}
+    values:
+    {{- range .Values }}
+      - {{ . | quote }}
+    {{- end }}
+    {{- end }}
+  {{- end }}
   {{- /*
     The registry goes out whatever the worker's own image turns out to be, because it is the
     subcharts' only route to a mirror: image mode has no user-values channel, so a registry
@@ -273,7 +291,6 @@ global:
     {{- end }}
   {{- end }}
   {{- end }}
-{{- end }}
 
 fullnameOverride: gpustack-operator
 {{- if $.ImageRepository }}
