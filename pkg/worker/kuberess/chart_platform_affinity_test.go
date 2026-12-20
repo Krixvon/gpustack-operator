@@ -20,11 +20,12 @@ import (
 const _platformKey = "node-restriction.kubernetes.io/krixvon-platform"
 
 // platformAffinityValues enables every optional workload the chart can render, so the render
-// covers each template the requirement has to reach: NFD's topology updater, the NFS chart's
-// snapshot controller and the uninstall cleanup Job are all off by default.
+// covers each template the requirement has to reach: KueueViz, NFD's topology updater, the NFS
+// chart's snapshot controller and the uninstall cleanup Job are all off by default.
 func platformAffinityValues(extra map[string]any) map[string]any {
 	values := map[string]any{
 		"cleanupOnUninstall": true,
+		"kueue":              map[string]any{"enableKueueViz": true},
 		"node-feature-discovery": map[string]any{
 			"topologyUpdater": map[string]any{"enable": true},
 		},
@@ -109,12 +110,15 @@ func platformRequired(spec core.PodSpec, key string, values []string) bool {
 }
 
 // TestChartPlatformNodeAffinity pins global.platformNodeAffinity reaching every workload the
-// release deploys except the worker, which the chart does not place by it: the device-managers,
-// Kueue, every NFD component, both CSI drivers and the hook Jobs.
+// release deploys: the worker, the device-managers, Kueue, every NFD component, both CSI drivers
+// and the hook Jobs.
 func TestChartPlatformNodeAffinity(t *testing.T) {
 	// The workloads the requirement must reach, at the chart's own names.
 	wantPinned := []string{
+		"Deployment/gpustack-operator-worker",
 		"Deployment/kueue-controller-manager",
+		"Deployment/kueue-kueueviz-backend",
+		"Deployment/kueue-kueueviz-frontend",
 		"Deployment/node-feature-discovery-master",
 		"Deployment/node-feature-discovery-gc",
 		"DaemonSet/node-feature-discovery-worker",
@@ -129,20 +133,33 @@ func TestChartPlatformNodeAffinity(t *testing.T) {
 		"Job/gpustack-operator-migrate-pre",
 		"Job/gpustack-operator-cleanup",
 	}
-	const worker = "Deployment/gpustack-operator-worker"
-
-	t.Run("every workload but the worker requires the platform label by default", func(t *testing.T) {
+	t.Run("every workload requires the platform label by default", func(t *testing.T) {
 		specs := renderedPodSpecs(t, platformAffinityValues(nil))
 		for _, name := range wantPinned {
 			require.Contains(t, specs, name, "the render carries %s", name)
 		}
 		for name, spec := range specs {
-			if name == worker {
-				assert.False(t, platformRequired(spec, _platformKey, []string{"true"}), "%s", name)
-				continue
-			}
 			assert.True(t, platformRequired(spec, _platformKey, []string{"true"}),
 				"%s must require %s In [true]", name, _platformKey)
+		}
+	})
+
+	t.Run("the worker keeps its default spread next to the requirement", func(t *testing.T) {
+		spec := renderedPodSpecs(t, platformAffinityValues(nil))["Deployment/gpustack-operator-worker"]
+		require.NotNil(t, spec.Affinity.PodAntiAffinity)
+		terms := spec.Affinity.PodAntiAffinity.PreferredDuringSchedulingIgnoredDuringExecution
+		require.Len(t, terms, 1)
+		assert.Equal(t, "kubernetes.io/hostname", terms[0].PodAffinityTerm.TopologyKey)
+	})
+
+	t.Run("the hook Jobs tolerate what the worker tolerates", func(t *testing.T) {
+		// A hook pinned to the platform nodes but tolerating nothing never starts where the only
+		// platform nodes are tainted control-plane nodes, which every other workload tolerates.
+		specs := renderedPodSpecs(t, platformAffinityValues(nil))
+		want := specs["Deployment/gpustack-operator-worker"].Tolerations
+		require.NotEmpty(t, want)
+		for _, name := range []string{"Job/gpustack-operator-migrate-pre", "Job/gpustack-operator-cleanup"} {
+			assert.Equal(t, want, specs[name].Tolerations, "%s", name)
 		}
 	})
 

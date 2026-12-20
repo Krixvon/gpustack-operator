@@ -131,8 +131,11 @@ func (w *Worker) Prepare(ctx context.Context) error {
 		return fmt.Errorf("initialize settings: %w", err)
 	}
 
-	// Install applications.
-	err = kuberess.InstallApplications(ctx, w.Manufacturers)
+	// Install applications. A failure leaves the applications as they are and does not stop the
+	// worker, see installApplications.
+	err = installApplications(ctx, func(ctx context.Context) error {
+		return kuberess.InstallApplications(ctx, w.Manufacturers)
+	})
 	if err != nil {
 		return fmt.Errorf("install applications: %w", err)
 	}
@@ -153,6 +156,30 @@ func (w *Worker) Prepare(ctx context.Context) error {
 		return fmt.Errorf("install node devices admission check: %w", err)
 	}
 
+	return nil
+}
+
+// installApplications runs the application install and reports a failure of it without failing
+// the worker.
+//
+// The install fails before Helm acts when the placement check refuses it, and inside Helm when an
+// upgrade or one of its hook Jobs fails, in which case the atomic upgrade rolls the release back.
+// Either way the applications are left as they were. Failing the worker for it would take down
+// much more than the applications: the aggregated APIs this worker serves, and the webhook
+// configurations installed just before, which would then have no backend. So the failure is
+// logged, the worker keeps serving, and the install is retried by the next worker start once its
+// cause is fixed. Only a canceled context, a worker shutting down, is returned.
+func installApplications(ctx context.Context, install func(context.Context) error) error {
+	err := install(ctx)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return err
+	}
+
+	klog.ErrorS(err, "the applications were not installed; they are left as they are and the "+
+		"worker keeps serving. Fix the cause and restart the worker to install them")
 	return nil
 }
 
