@@ -47,9 +47,10 @@ global:
   imagePullSecrets: []
   # -- Node selector applied to all workloads when a component does not set its own.
   nodeSelector: {}
-  # -- Keep every workload this release deploys on the platform's own nodes: the device-managers,
-  # Kueue's controller manager, every Node Feature Discovery component (master, worker, gc,
-  # topology updater and its post-delete Job) and every workload of both CSI drivers. When enabled,
+  # -- Keep every workload this release deploys on the platform's own nodes: the worker, the
+  # device-managers, the migrate and cleanup hook Jobs, Kueue's controller manager and KueueViz,
+  # every Node Feature Discovery component (master, worker, gc, topology updater and its
+  # post-delete Job) and every workload of both CSI drivers. When enabled,
   # each of them carries a REQUIRED node affinity `<key> In <values>`, merged into whatever
   # affinity that component sets for itself, so a node that lacks the label runs none of them.
   # It lives under `global` because the vendored subcharts can read nothing else of this chart.
@@ -60,7 +61,8 @@ global:
   # gets no device-manager, no NFD worker and no CSI node plugin from this release: its devices are
   # not advertised by this chart, and it cannot mount this release's NFS or S3 volumes.
   platformNodeAffinity:
-    # -- Render the requirement. Disable to schedule every component wherever its own values allow.
+    # -- Render the requirement. Disabled, every component is placed by its own values alone, as
+    # it was before this setting existed.
     enabled: true
     # -- Node label key the platform nodes carry. The `node-restriction.kubernetes.io/` prefix is
     # one the NodeRestriction admission plugin forbids a kubelet to set on its own Node, so a node
@@ -296,8 +298,8 @@ worker:
   # items:
   #   type: object
   # @schema
-  # -- Tolerations for the worker. Defaults let the control plane run on
-  # control-plane/master nodes.
+  # -- Tolerations for the worker, also given to the migrate and cleanup hook Jobs. Defaults let
+  # the control plane run on control-plane/master nodes.
   tolerations:
     - key: "node-role.kubernetes.io/master"
       operator: "Exists"
@@ -333,7 +335,7 @@ worker:
   # schedule on (see `global.platformNodeAffinity`). Each one is searched on its own — never the
   # device-manager labels cluster-wide, which any Pod could carry — and gets a Role and RoleBinding
   # that let the worker read its Pods. List only namespaces whose Pods you trust to answer for a
-  # node's accelerators.
+  # node's accelerators. Each one must already exist: a missing namespace fails the install.
   deviceManagerNamespaces: []
   # -- Extra command-line arguments appended to the worker container args.
   extraArgs: []

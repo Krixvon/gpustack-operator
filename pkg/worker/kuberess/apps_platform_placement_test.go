@@ -24,9 +24,17 @@ func defaultPlatformNodeRequirement() platformNodeRequirement {
 	return r
 }
 
+// labeledNode returns a Ready, schedulable node carrying the given labels.
 func labeledNode(name string, labels map[string]string) *core.Node {
-	return &core.Node{ObjectMeta: meta.ObjectMeta{Name: name, Labels: labels}}
+	return &core.Node{
+		ObjectMeta: meta.ObjectMeta{Name: name, Labels: labels},
+		Status: core.NodeStatus{Conditions: []core.NodeCondition{
+			{Type: core.NodeReady, Status: core.ConditionTrue},
+		}},
+	}
 }
+
+var _platformLabels = map[string]string{"node-restriction.kubernetes.io/krixvon-platform": "true"}
 
 func Test_newPlatformNodeRequirement(t *testing.T) {
 	testCases := []struct {
@@ -63,9 +71,11 @@ func Test_newPlatformNodeRequirement(t *testing.T) {
 }
 
 func Test_checkPlatformPlacement(t *testing.T) {
-	platformNode := labeledNode("k3s-control", map[string]string{
-		"node-restriction.kubernetes.io/krixvon-platform": "true",
-	})
+	platformNode := labeledNode("k3s-control", _platformLabels)
+	notReadyNode := labeledNode("worker-a", _platformLabels)
+	notReadyNode.Status.Conditions[0].Status = core.ConditionFalse
+	cordonedNode := labeledNode("worker-b", _platformLabels)
+	cordonedNode.Spec.Unschedulable = true
 	externalNode := labeledNode("gh200-ext", map[string]string{
 		"kubernetes.io/arch": "arm64",
 	})
@@ -96,7 +106,18 @@ func Test_checkPlatformPlacement(t *testing.T) {
 			name:        "refuses when no node carries the platform label",
 			nodes:       []runtime.Object{externalNode, otherValueNode},
 			requirement: defaultPlatformNodeRequirement(),
-			wantErr:     "no node satisfies the platform node requirement",
+			wantErr:     "no Ready, schedulable node satisfies the platform node requirement",
+		},
+		{
+			name:        "refuses when every labeled node is NotReady or cordoned",
+			nodes:       []runtime.Object{notReadyNode, cordonedNode, externalNode},
+			requirement: defaultPlatformNodeRequirement(),
+			wantErr:     "no Ready, schedulable node satisfies the platform node requirement",
+		},
+		{
+			name:        "installs where one labeled node is Ready among unusable ones",
+			nodes:       []runtime.Object{notReadyNode, cordonedNode, platformNode},
+			requirement: defaultPlatformNodeRequirement(),
 		},
 		{
 			name:  "installs anywhere with the requirement disabled",
@@ -153,4 +174,82 @@ func Test_gpustackOperatorChartTemplatePlatformNodeAffinity(t *testing.T) {
 			assert.Equal(t, tc.want, global["platformNodeAffinity"])
 		})
 	}
+}
+
+// legacyReleaseRecord is the Secret Helm records a release revision in.
+func legacyReleaseRecord(release string) *core.Secret {
+	return &core.Secret{ObjectMeta: meta.ObjectMeta{
+		Namespace: SystemNamespaceName,
+		Name:      "sh.helm.release.v1." + release + ".v1",
+		Labels:    map[string]string{"owner": "helm", "name": release},
+	}}
+}
+
+// Test_admitGPUStackOperatorInstall pins the wiring ahead of Helm: the legacy releases found in
+// the namespace are what decides both the adoption and whether a disabled requirement refuses.
+func Test_admitGPUStackOperatorInstall(t *testing.T) {
+	platformNode := labeledNode("k3s-control", _platformLabels)
+
+	testCases := []struct {
+		name          string
+		objects       []runtime.Object
+		requirement   platformNodeRequirement
+		wantOwnership bool
+		wantErr       string
+	}{
+		{
+			name:        "a fresh install adopts nothing",
+			objects:     []runtime.Object{platformNode},
+			requirement: defaultPlatformNodeRequirement(),
+		},
+		{
+			name:          "a cluster with a legacy release is migrated with the requirement",
+			objects:       []runtime.Object{platformNode, legacyReleaseRecord("gpustack-kueue")},
+			requirement:   defaultPlatformNodeRequirement(),
+			wantOwnership: true,
+		},
+		{
+			name:    "a cluster with a legacy release is not migrated without the requirement",
+			objects: []runtime.Object{platformNode, legacyReleaseRecord("gpustack-node-feature-discovery")},
+			wantErr: "refusing to migrate the legacy releases",
+		},
+		{
+			name:        "a cluster with a legacy release is not migrated onto no platform node",
+			objects:     []runtime.Object{legacyReleaseRecord("gpustack-csi-driver-nfs")},
+			requirement: defaultPlatformNodeRequirement(),
+			wantErr:     "no Ready, schedulable node",
+		},
+		{
+			name:    "the requirement disabled, a fresh install proceeds",
+			objects: []runtime.Object{},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cli := kubefake.NewSimpleClientset(tc.objects...)
+			got, err := admitGPUStackOperatorInstall(context.Background(), cli, SystemNamespaceName, tc.requirement)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOwnership, got)
+		})
+	}
+}
+
+// Test_gpustackOperatorChartTemplateOmitsEmptyGlobal pins the overlay never emitting a bare
+// `global:`, which Helm reads as null and which then drops every global default of the chart.
+func Test_gpustackOperatorChartTemplateOmitsEmptyGlobal(t *testing.T) {
+	data := operatorChartValuesContext(map[string]any{
+		"ImageRepository":        "registry.example.com/gpustack-operator",
+		"ImageTag":               "v1",
+		"ManufacturerIdentities": nil,
+	})
+	delete(data, "PlatformNodeAffinity")
+
+	values := renderOperatorChartValues(t, data)
+	assert.NotContains(t, values, "global")
 }

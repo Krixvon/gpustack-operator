@@ -50,22 +50,25 @@ spec:
           {{- end }}
         {{- end }}
       {{- end }}
-      {{- with .Values.worker.affinity }}
+      {{- /*
+        Without a `worker.affinity` of its own the worker spreads its replicas, deliberately with a
+        `preferred` anti-affinity: spreading replicas across nodes must never leave one
+        unschedulable on a cluster with fewer nodes than replicas. Node spread that has to hold
+        belongs in `worker.topologySpreadConstraints`. Either way global.platformNodeAffinity is
+        merged in: the worker's ServiceAccount is bound to cluster-admin, so it is the last
+        workload that may land on a node outside the platform.
+      */}}
+      {{- $workerAffinity := .Values.worker.affinity }}
+      {{- if not $workerAffinity }}
+      {{- $workerAffinity = dict "podAntiAffinity" (dict "preferredDuringSchedulingIgnoredDuringExecution" (list (dict
+            "weight" 100
+            "podAffinityTerm" (dict
+              "topologyKey" "kubernetes.io/hostname"
+              "labelSelector" (dict "matchLabels" (include "gpustack-operator.worker.selectorLabels" . | fromYaml)))))) }}
+      {{- end }}
+      {{- with include "gpustack-operator.platformAffinity" (dict "affinity" $workerAffinity "global" .Values.global) }}
       affinity:
-        {{- toYaml . | nindent 8 }}
-      {{- else }}
-      # Deliberately `preferred`: spreading replicas across nodes must never leave one
-      # unschedulable on a cluster with fewer nodes than replicas. Node spread that has to hold
-      # belongs in `worker.topologySpreadConstraints`.
-      affinity:
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                topologyKey: kubernetes.io/hostname
-                labelSelector:
-                  matchLabels:
-                    {{- include "gpustack-operator.worker.selectorLabels" . | nindent 20 }}
+        {{- . | nindent 8 }}
       {{- end }}
       containers:
         - name: main

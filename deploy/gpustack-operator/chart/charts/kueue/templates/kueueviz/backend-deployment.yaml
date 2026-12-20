@@ -43,6 +43,13 @@ spec:
       nodeSelector:
       {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- /* GPUStack: an affinity for KueueViz, which upstream renders none of, carrying
+        global.platformNodeAffinity merged into kueueViz.backend.affinity — see the parent
+        chart's "gpustack-operator.platformAffinity" helper. */}}
+      {{- with include "gpustack-operator.platformAffinity" (dict "affinity" .Values.kueueViz.backend.affinity "global" .Values.global) }}
+      affinity:
+        {{- . | nindent 8 }}
+      {{- end }}
       {{- with .Values.kueueViz.backend.tolerations }}
       tolerations:
       {{- toYaml . | nindent 8 }}

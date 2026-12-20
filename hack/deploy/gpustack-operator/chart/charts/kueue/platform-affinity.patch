@@ -1,3 +1,39 @@
+diff --git a/templates/kueueviz/backend-deployment.yaml b/templates/kueueviz/backend-deployment.yaml
+index 1dd252e8..f467440c 100644
+--- a/templates/kueueviz/backend-deployment.yaml
++++ b/templates/kueueviz/backend-deployment.yaml
+@@ -43,6 +43,13 @@ spec:
+       nodeSelector:
+       {{- toYaml . | nindent 8 }}
+       {{- end }}
++      {{- /* GPUStack: an affinity for KueueViz, which upstream renders none of, carrying
++        global.platformNodeAffinity merged into kueueViz.backend.affinity — see the parent
++        chart's "gpustack-operator.platformAffinity" helper. */}}
++      {{- with include "gpustack-operator.platformAffinity" (dict "affinity" .Values.kueueViz.backend.affinity "global" .Values.global) }}
++      affinity:
++        {{- . | nindent 8 }}
++      {{- end }}
+       {{- with .Values.kueueViz.backend.tolerations }}
+       tolerations:
+       {{- toYaml . | nindent 8 }}
+diff --git a/templates/kueueviz/frontend-deployment.yaml b/templates/kueueviz/frontend-deployment.yaml
+index 9516d3c0..078c5aae 100644
+--- a/templates/kueueviz/frontend-deployment.yaml
++++ b/templates/kueueviz/frontend-deployment.yaml
+@@ -45,6 +45,13 @@ spec:
+       nodeSelector:
+       {{- toYaml . | nindent 8 }}
+       {{- end }}
++      {{- /* GPUStack: an affinity for KueueViz, which upstream renders none of, carrying
++        global.platformNodeAffinity merged into kueueViz.frontend.affinity — see the parent
++        chart's "gpustack-operator.platformAffinity" helper. */}}
++      {{- with include "gpustack-operator.platformAffinity" (dict "affinity" .Values.kueueViz.frontend.affinity "global" .Values.global) }}
++      affinity:
++        {{- . | nindent 8 }}
++      {{- end }}
+       {{- with .Values.kueueViz.frontend.tolerations }}
+       tolerations:
+       {{- toYaml . | nindent 8 }}
 diff --git a/templates/manager/manager.yaml b/templates/manager/manager.yaml
 index 27ba1fdf..63358a7b 100644
 --- a/templates/manager/manager.yaml

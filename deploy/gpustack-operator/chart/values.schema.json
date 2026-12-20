@@ -975,11 +975,11 @@
           "type": "object"
         },
         "platformNodeAffinity": {
-          "description": "Keep every workload this release deploys on the platform's own nodes: the device-managers,\nKueue's controller manager, every Node Feature Discovery component (master, worker, gc,\ntopology updater and its post-delete Job) and every workload of both CSI drivers. When enabled,\neach of them carries a REQUIRED node affinity `\u003ckey\u003e In \u003cvalues\u003e`, merged into whatever\naffinity that component sets for itself, so a node that lacks the label runs none of them.\nIt lives under `global` because the vendored subcharts can read nothing else of this chart.\n\nLabel the platform nodes BEFORE enabling this on a running cluster: otherwise every one of\nthese workloads becomes unschedulable, and Kueue's admission webhook (failurePolicy: Fail)\nthen rejects workloads in the namespaces it manages. A node that does not carry the label also\ngets no device-manager, no NFD worker and no CSI node plugin from this release: its devices are\nnot advertised by this chart, and it cannot mount this release's NFS or S3 volumes.",
+          "description": "Keep every workload this release deploys on the platform's own nodes: the worker, the\ndevice-managers, the migrate and cleanup hook Jobs, Kueue's controller manager and KueueViz,\nevery Node Feature Discovery component (master, worker, gc, topology updater and its\npost-delete Job) and every workload of both CSI drivers. When enabled,\neach of them carries a REQUIRED node affinity `\u003ckey\u003e In \u003cvalues\u003e`, merged into whatever\naffinity that component sets for itself, so a node that lacks the label runs none of them.\nIt lives under `global` because the vendored subcharts can read nothing else of this chart.\n\nLabel the platform nodes BEFORE enabling this on a running cluster: otherwise every one of\nthese workloads becomes unschedulable, and Kueue's admission webhook (failurePolicy: Fail)\nthen rejects workloads in the namespaces it manages. A node that does not carry the label also\ngets no device-manager, no NFD worker and no CSI node plugin from this release: its devices are\nnot advertised by this chart, and it cannot mount this release's NFS or S3 volumes.",
           "properties": {
             "enabled": {
               "default": true,
-              "description": "Render the requirement. Disable to schedule every component wherever its own values allow.",
+              "description": "Render the requirement. Disabled, every component is placed by its own values alone, as\nit was before this setting existed.",
               "title": "enabled",
               "type": "boolean"
             },
@@ -1723,7 +1723,7 @@
           "type": "string"
         },
         "deviceManagerNamespaces": {
-          "description": "Namespaces, besides this release's own, the worker also looks for device-manager Pods in,\ne.g. where an administrator runs a device-manager for a node this chart's DaemonSets do not\nschedule on (see `global.platformNodeAffinity`). Each one is searched on its own — never the\ndevice-manager labels cluster-wide, which any Pod could carry — and gets a Role and RoleBinding\nthat let the worker read its Pods. List only namespaces whose Pods you trust to answer for a\nnode's accelerators.",
+          "description": "Namespaces, besides this release's own, the worker also looks for device-manager Pods in,\ne.g. where an administrator runs a device-manager for a node this chart's DaemonSets do not\nschedule on (see `global.platformNodeAffinity`). Each one is searched on its own — never the\ndevice-manager labels cluster-wide, which any Pod could carry — and gets a Role and RoleBinding\nthat let the worker read its Pods. List only namespaces whose Pods you trust to answer for a\nnode's accelerators. Each one must already exist: a missing namespace fails the install.",
           "items": {
             "type": "string"
           },
@@ -1863,7 +1863,7 @@
           "title": "strategyType"
         },
         "tolerations": {
-          "description": "Tolerations for the worker. Defaults let the control plane run on\ncontrol-plane/master nodes.",
+          "description": "Tolerations for the worker, also given to the migrate and cleanup hook Jobs. Defaults let\nthe control plane run on control-plane/master nodes.",
           "items": {
             "required": [],
             "type": "object"

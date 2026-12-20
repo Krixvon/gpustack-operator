@@ -3,7 +3,8 @@
   The worker reads the device-manager Pods of every namespace it searches (the metrics
   subresource of an Instance asks the node's device-manager for its accelerators). A Role per
   namespace states that need where it is used, so it survives the worker's ClusterRoleBinding
-  being narrowed.
+  being narrowed. The worker lists those Pods uncached, so it needs no `watch`. Every listed
+  namespace must exist: Helm cannot create a Role in a missing one, and the install fails.
 */}}
 {{- $root := . }}
 {{- range $namespace := splitList "," (include "gpustack-operator.worker.deviceManagerNamespaces" $root) }}
@@ -22,7 +23,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["get", "list", "watch"]
+    verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
