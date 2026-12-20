@@ -25,6 +25,19 @@ spec:
     spec:
       restartPolicy: Never
       serviceAccountName: {{ include "gpustack-operator.fullname" . }}-cleanup
+      {{- /*
+        The hook runs with cluster-wide rights, so it stays on the platform nodes too, and it takes
+        the worker's tolerations so it can run wherever the worker can: on a cluster whose only
+        platform nodes are tainted control-plane nodes, a hook tolerating nothing would never start.
+      */}}
+      {{- with include "gpustack-operator.platformAffinity" (dict "global" .Values.global) }}
+      affinity:
+        {{- . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- range . }}

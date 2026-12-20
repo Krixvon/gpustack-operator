@@ -509,6 +509,12 @@
     },
     "deviceManager": {
       "properties": {
+        "affinity": {
+          "description": "Affinity for the device-manager DaemonSets. `global.platformNodeAffinity` is merged into\nit, so the platform requirement holds whatever is set here.",
+          "required": [],
+          "title": "affinity",
+          "type": "object"
+        },
         "containerdConfigDir": {
           "default": "/etc/containerd",
           "description": "Directory holding the container engine's `config.toml`, mounted read-only into every\ndevice manager at that same path and named to them as `GPUSTACK_CONTAINERD_CONFIG_DIR`.\n\nA distribution that keeps it elsewhere is served by naming that directory here: k3s uses\n`/var/lib/rancher/k3s/agent/etc/containerd` and RKE2 `/var/lib/rancher/rke2/agent/etc/containerd`.\nSet it to the directory itself, never the tree above it — on those two distributions that tree\nalso holds the cluster's tokens and keys. An empty value mounts nothing and passes nothing.\n\nIt is read for one purpose: a device-injection strategy of `auto` needs to know whether the\ncontainer engine resolves CDI requests, and which runtime handler a Pod naming no\n`runtimeClassName` runs under. With the configuration unreadable, `auto` keeps the\nenvironment-variable channel. Nothing else depends on it.",
@@ -967,6 +973,35 @@
           "required": [],
           "title": "nodeSelector",
           "type": "object"
+        },
+        "platformNodeAffinity": {
+          "description": "Keep every workload this release deploys on the platform's own nodes: the worker, the\ndevice-managers, the migrate and cleanup hook Jobs, Kueue's controller manager and KueueViz,\nevery Node Feature Discovery component (master, worker, gc, topology updater and its\npost-delete Job) and every workload of both CSI drivers. When enabled,\neach of them carries a REQUIRED node affinity `\u003ckey\u003e In \u003cvalues\u003e`, merged into whatever\naffinity that component sets for itself, so a node that lacks the label runs none of them.\nIt lives under `global` because the vendored subcharts can read nothing else of this chart.\n\nLabel the platform nodes BEFORE enabling this on a running cluster: otherwise every one of\nthese workloads becomes unschedulable, and Kueue's admission webhook (failurePolicy: Fail)\nthen rejects workloads in the namespaces it manages. A node that does not carry the label also\ngets no device-manager, no NFD worker and no CSI node plugin from this release: its devices are\nnot advertised by this chart, and it cannot mount this release's NFS or S3 volumes.",
+          "properties": {
+            "enabled": {
+              "default": true,
+              "description": "Render the requirement. Disabled, every component is placed by its own values alone, as\nit was before this setting existed.",
+              "title": "enabled",
+              "type": "boolean"
+            },
+            "key": {
+              "default": "node-restriction.kubernetes.io/krixvon-platform",
+              "description": "Node label key the platform nodes carry. The `node-restriction.kubernetes.io/` prefix is\none the NodeRestriction admission plugin forbids a kubelet to set on its own Node, so a node\ncannot place itself among the platform nodes.",
+              "title": "key",
+              "type": "string"
+            },
+            "values": {
+              "description": "Accepted values of `key`; at least one.",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "title": "values",
+              "type": "array"
+            }
+          },
+          "required": [],
+          "title": "platformNodeAffinity",
+          "type": "object"
         }
       },
       "required": [],
@@ -1009,6 +1044,12 @@
       "properties": {
         "controllerManager": {
           "properties": {
+            "affinity": {
+              "description": "Affinity for the Kueue controller manager. Upstream Kueue renders none; a patch of the\nvendored chart adds this key so `global.platformNodeAffinity` can be merged into it.",
+              "required": [],
+              "title": "affinity",
+              "type": "object"
+            },
             "manager": {
               "properties": {
                 "image": {
@@ -1681,6 +1722,14 @@
           "title": "dataDir",
           "type": "string"
         },
+        "deviceManagerNamespaces": {
+          "description": "Namespaces, besides this release's own, the worker also looks for device-manager Pods in,\ne.g. where an administrator runs a device-manager for a node this chart's DaemonSets do not\nschedule on (see `global.platformNodeAffinity`). Each one is searched on its own — never the\ndevice-manager labels cluster-wide, which any Pod could carry — and gets a Role and RoleBinding\nthat let the worker read its Pods. List only namespaces whose Pods you trust to answer for a\nnode's accelerators. Each one must already exist: a missing namespace fails the install.",
+          "items": {
+            "type": "string"
+          },
+          "title": "deviceManagerNamespaces",
+          "type": "array"
+        },
         "disableApplications": {
           "description": "Applications the worker must not install at runtime, or `*` for all of them. This chart\ndeploys every one of them itself, so the default takes the worker out of that business\nentirely. Keep the wildcard: whenever this chart deploys the worker, anything left off the\nlist makes the worker install a SECOND release of this same chart, whose render overlaps this\none's. Helm refuses an object another release owns, so that install fails and the worker's\nstartup with it. Handing a component back would mean disabling it here and in this chart's\nown switch for it, in step, through every upgrade — nothing checks that, which is why the\nsupported split is all or nothing. The worker installs applications only where no chart\ndeploys it, see\n[Installation Modes](https://github.com/gpustack/gpustack-operator/blob/main/docs/architecture/installation-modes.md).\nThe value is templated rather than appended through `extraArgs` because the flag accumulates across\noccurrences, so a second one could only ever disable more. Accepted names: `*`, `kueue`,\n`node-feature-discovery`, `csi-driver-nfs`, `csi-driver-s3`, `device-manager`.",
           "items": {
@@ -1814,7 +1863,7 @@
           "title": "strategyType"
         },
         "tolerations": {
-          "description": "Tolerations for the worker. Defaults let the control plane run on\ncontrol-plane/master nodes.",
+          "description": "Tolerations for the worker, also given to the migrate and cleanup hook Jobs. Defaults let\nthe control plane run on control-plane/master nodes.",
           "items": {
             "required": [],
             "type": "object"

@@ -91,9 +91,11 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.master.affinity }}
+      {{- /* GPUStack: global.platformNodeAffinity is merged into this affinity, see the
+        parent chart's "gpustack-operator.platformAffinity" helper. */}}
+      {{- with include "gpustack-operator.platformAffinity" (dict "affinity" .Values.master.affinity "global" .Values.global) }}
       affinity:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
       {{- with .Values.master.tolerations }}
       tolerations:

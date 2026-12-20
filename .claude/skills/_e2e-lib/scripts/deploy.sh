@@ -120,6 +120,16 @@ USAGE
   exit 1
 fi
 
+# The chart requires every workload onto nodes carrying the platform label (global.platformNodeAffinity,
+# on by default), and an e2e cluster is platform nodes only, so every node is labelled before the
+# install that needs it. The label sits under node-restriction.kubernetes.io/, which no kubelet may set
+# on its own Node, so no cluster config can carry it. Labelling is idempotent, and harmless to a run
+# that passes --set global.platformNodeAffinity.enabled=false.
+if ! kubectl label nodes --all node-restriction.kubernetes.io/krixvon-platform=true --overwrite >/dev/null; then
+  echo "cannot label the nodes as platform nodes; every workload of the chart would stay Pending" >&2
+  exit 1
+fi
+
 for attempt in $(seq 1 "$ATTEMPTS"); do
   echo "== helm install ${RELEASE} into ${NS} (image tag ${TAG})${attempt:+  [attempt ${attempt}/${ATTEMPTS}]} =="
   # The status is captured from the install itself, never from an `if` around it: a compound

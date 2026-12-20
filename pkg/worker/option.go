@@ -63,6 +63,10 @@ type Options struct {
 
 	// Device Manager.
 	Manufacturers []string
+
+	// Placement.
+	PlatformNodeLabel       string
+	DeviceManagerNamespaces []string
 }
 
 func NewOptions() *Options {
@@ -94,6 +98,11 @@ func NewOptions() *Options {
 
 		// Device Manager.
 		Manufacturers: nodefeature.GetKnownAcceleratableManufacturers(),
+
+		// Placement. An environment variable seeds each default, so a deployment whose args are
+		// pinned can still set them; a flag given on the command line wins.
+		PlatformNodeLabel:       osx.Getenv("GPUSTACK_PLATFORM_NODE_LABEL", system.DefaultPlatformNodeLabel),
+		DeviceManagerNamespaces: deviceManagerNamespacesFromEnv(),
 	}
 	opts.ManagerOptions.KubeLeaderElectionID = "worker.gpustack.ai"
 
@@ -156,6 +165,35 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	// Device Manager.
 	fs.StringSliceVar(&o.Manufacturers, "manufacturer", o.Manufacturers,
 		"comma separated list of manufacturers to detect.")
+
+	// Placement.
+	fs.StringVar(&o.PlatformNodeLabel, "platform-node-label", o.PlatformNodeLabel,
+		"the node label, as <key>=<value>, that every application the worker installs "+
+			"(Kueue, Node Feature Discovery, the CSI drivers and the device-managers) requires "+
+			"through a required node affinity, so none of them runs on a node lacking it; "+
+			"empty disables the requirement. defaults to $GPUSTACK_PLATFORM_NODE_LABEL when set. "+
+			"label the platform nodes before enabling it on a running cluster.")
+	fs.StringSliceVar(&o.DeviceManagerNamespaces, "device-manager-namespaces", o.DeviceManagerNamespaces,
+		"comma separated list of the namespaces to look for device-manager pods in, "+
+			"each searched on its own; never a cluster-wide search, because a pod in any other "+
+			"namespace could carry the device-manager labels. defaults to "+
+			"$GPUSTACK_DEVICE_MANAGER_NAMESPACES when set, otherwise the system namespace.")
+}
+
+// deviceManagerNamespacesFromEnv returns the comma separated GPUSTACK_DEVICE_MANAGER_NAMESPACES,
+// or the system namespace alone when the variable is unset or empty.
+func deviceManagerNamespacesFromEnv() []string {
+	var namespaces []string
+	for _, ns := range strings.Split(osx.Getenv("GPUSTACK_DEVICE_MANAGER_NAMESPACES"), ",") {
+		if ns = strings.TrimSpace(ns); ns != "" {
+			namespaces = append(namespaces, ns)
+		}
+	}
+	if len(namespaces) == 0 {
+		return []string{kuberess.SystemNamespaceName}
+	}
+
+	return namespaces
 }
 
 func (o *Options) Validate(ctx context.Context) error {
@@ -225,6 +263,14 @@ func (o *Options) Validate(ctx context.Context) error {
 		}
 	}
 
+	// Placement.
+	if _, _, err := system.ParsePlatformNodeLabel(o.PlatformNodeLabel); err != nil {
+		return fmt.Errorf("--platform-node-label: %w", err)
+	}
+	if err := system.ValidateDeviceManagerNamespaces(o.DeviceManagerNamespaces); err != nil {
+		return fmt.Errorf("--device-manager-namespaces: %w", err)
+	}
+
 	return nil
 }
 
@@ -233,6 +279,10 @@ func (o *Options) Complete(ctx context.Context) (*Config, error) {
 		"",
 		o.DisableAuths,
 		o.DisableApplications,
+	)
+	system.ConfigurePlacement(
+		o.PlatformNodeLabel,
+		o.DeviceManagerNamespaces,
 	)
 
 	mgrConfig, err := o.ManagerOptions.Complete(ctx)

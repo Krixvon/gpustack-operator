@@ -1,0 +1,90 @@
+diff --git a/templates/master.yaml b/templates/master.yaml
+index 56ad86be..ccd1fcb2 100644
+--- a/templates/master.yaml
++++ b/templates/master.yaml
+@@ -170,9 +170,11 @@ spec:
+       nodeSelector:
+         {{- toYaml . | nindent 8 }}
+       {{- end }}
+-    {{- with .Values.master.affinity }}
++    {{- /* GPUStack: global.platformNodeAffinity is merged into this affinity, see the
++      parent chart's "gpustack-operator.platformAffinity" helper. */}}
++    {{- with include "gpustack-operator.platformAffinity" (dict "affinity" .Values.master.affinity "global" .Values.global) }}
+       affinity:
+-        {{- toYaml . | nindent 8 }}
++        {{- . | nindent 8 }}
+     {{- end }}
+     {{- with .Values.master.tolerations }}
+       tolerations:
+diff --git a/templates/nfd-gc.yaml b/templates/nfd-gc.yaml
+index 231e6288..65956d2c 100644
+--- a/templates/nfd-gc.yaml
++++ b/templates/nfd-gc.yaml
+@@ -119,9 +119,11 @@ spec:
+       nodeSelector:
+         {{- toYaml . | nindent 8 }}
+       {{- end }}
+-    {{- with .Values.gc.affinity }}
++    {{- /* GPUStack: global.platformNodeAffinity is merged into this affinity, see the
++      parent chart's "gpustack-operator.platformAffinity" helper. */}}
++    {{- with include "gpustack-operator.platformAffinity" (dict "affinity" .Values.gc.affinity "global" .Values.global) }}
+       affinity:
+-        {{- toYaml . | nindent 8 }}
++        {{- . | nindent 8 }}
+     {{- end }}
+     {{- with .Values.gc.tolerations }}
+       tolerations:
+diff --git a/templates/post-delete-job.yaml b/templates/post-delete-job.yaml
+index d39b42e9..33d2068b 100644
+--- a/templates/post-delete-job.yaml
++++ b/templates/post-delete-job.yaml
+@@ -91,9 +91,11 @@ spec:
+       nodeSelector:
+         {{- toYaml . | nindent 8 }}
+       {{- end }}
+-      {{- with .Values.master.affinity }}
++      {{- /* GPUStack: global.platformNodeAffinity is merged into this affinity, see the
++        parent chart's "gpustack-operator.platformAffinity" helper. */}}
++      {{- with include "gpustack-operator.platformAffinity" (dict "affinity" .Values.master.affinity "global" .Values.global) }}
+       affinity:
+-        {{- toYaml . | nindent 8 }}
++        {{- . | nindent 8 }}
+       {{- end }}
+       {{- with .Values.master.tolerations }}
+       tolerations:
+diff --git a/templates/topologyupdater.yaml b/templates/topologyupdater.yaml
+index 4a798e71..1d040549 100644
+--- a/templates/topologyupdater.yaml
++++ b/templates/topologyupdater.yaml
+@@ -187,9 +187,11 @@ spec:
+       nodeSelector:
+         {{- toYaml . | nindent 8 }}
+       {{- end }}
+-    {{- with .Values.topologyUpdater.affinity }}
++    {{- /* GPUStack: global.platformNodeAffinity is merged into this affinity, see the
++      parent chart's "gpustack-operator.platformAffinity" helper. */}}
++    {{- with include "gpustack-operator.platformAffinity" (dict "affinity" .Values.topologyUpdater.affinity "global" .Values.global) }}
+       affinity:
+-        {{- toYaml . | nindent 8 }}
++        {{- . | nindent 8 }}
+     {{- end }}
+     {{- with .Values.topologyUpdater.tolerations }}
+       tolerations:
+diff --git a/templates/worker.yaml b/templates/worker.yaml
+index f0bb75cd..e4ca9689 100644
+--- a/templates/worker.yaml
++++ b/templates/worker.yaml
+@@ -196,9 +196,11 @@ spec:
+       nodeSelector:
+         {{- toYaml . | nindent 8 }}
+       {{- end }}
+-    {{- with .Values.worker.affinity }}
++    {{- /* GPUStack: global.platformNodeAffinity is merged into this affinity, see the
++      parent chart's "gpustack-operator.platformAffinity" helper. */}}
++    {{- with include "gpustack-operator.platformAffinity" (dict "affinity" .Values.worker.affinity "global" .Values.global) }}
+       affinity:
+-        {{- toYaml . | nindent 8 }}
++        {{- . | nindent 8 }}
+     {{- end }}
+     {{- with .Values.worker.tolerations }}
+       tolerations:
