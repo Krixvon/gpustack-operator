@@ -86,6 +86,12 @@ jobs:
         with:
           config: ${{ runner.temp }}/kind-config.yaml
           version: v0.32.0
+      # The chart requires every workload onto nodes carrying global.platformNodeAffinity's label
+      # (on by default). The label sits under node-restriction.kubernetes.io/, which a kubelet may
+      # not set on its own Node, so it cannot go into the kind config's node labels: label the
+      # nodes here, before the install that needs them.
+      - name: Label Platform Nodes
+        run: kubectl label nodes --all node-restriction.kubernetes.io/krixvon-platform=true --overwrite
       - name: Generate
         run: make generate chart
       - name: Verify Generated

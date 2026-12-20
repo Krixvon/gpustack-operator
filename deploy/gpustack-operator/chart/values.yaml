@@ -47,6 +47,36 @@ global:
   imagePullSecrets: []
   # -- Node selector applied to all workloads when a component does not set its own.
   nodeSelector: {}
+  # -- Keep every workload this release deploys on the platform's own nodes: the worker, the
+  # device-managers, the migrate and cleanup hook Jobs, Kueue's controller manager and KueueViz,
+  # every Node Feature Discovery component (master, worker, gc, topology updater and its
+  # post-delete Job) and every workload of both CSI drivers. When enabled,
+  # each of them carries a REQUIRED node affinity `<key> In <values>`, merged into whatever
+  # affinity that component sets for itself, so a node that lacks the label runs none of them.
+  # It lives under `global` because the vendored subcharts can read nothing else of this chart.
+  #
+  # Label the platform nodes BEFORE enabling this on a running cluster: otherwise every one of
+  # these workloads becomes unschedulable, and Kueue's admission webhook (failurePolicy: Fail)
+  # then rejects workloads in the namespaces it manages. A node that does not carry the label also
+  # gets no device-manager, no NFD worker and no CSI node plugin from this release: its devices are
+  # not advertised by this chart, and it cannot mount this release's NFS or S3 volumes.
+  platformNodeAffinity:
+    # -- Render the requirement. Disabled, every component is placed by its own values alone, as
+    # it was before this setting existed.
+    enabled: true
+    # -- Node label key the platform nodes carry. The `node-restriction.kubernetes.io/` prefix is
+    # one the NodeRestriction admission plugin forbids a kubelet to set on its own Node, so a node
+    # cannot place itself among the platform nodes.
+    key: node-restriction.kubernetes.io/krixvon-platform
+    # @schema
+    # type: array
+    # items:
+    #   type: string
+    # minItems: 1
+    # @schema
+    # -- Accepted values of `key`; at least one.
+    values:
+      - "true"
   # -- Configure cert-manager integration for every serving certificate this release needs: the
   # worker's webhook certificate and Kueue's. It lives under `global` because Kueue is a vendored
   # subchart and `global` is the only channel Helm gives a subchart to this chart's values. Each
@@ -268,8 +298,8 @@ worker:
   # items:
   #   type: object
   # @schema
-  # -- Tolerations for the worker. Defaults let the control plane run on
-  # control-plane/master nodes.
+  # -- Tolerations for the worker, also given to the migrate and cleanup hook Jobs. Defaults let
+  # the control plane run on control-plane/master nodes.
   tolerations:
     - key: "node-role.kubernetes.io/master"
       operator: "Exists"
@@ -295,6 +325,18 @@ worker:
   # -- Affinity for the worker, replacing the default `preferred` pod anti-affinity that keeps
   # replicas off one node without ever making one unschedulable.
   affinity: {}
+  # @schema
+  # type: array
+  # items:
+  #   type: string
+  # @schema
+  # -- Namespaces, besides this release's own, the worker also looks for device-manager Pods in,
+  # e.g. where an administrator runs a device-manager for a node this chart's DaemonSets do not
+  # schedule on (see `global.platformNodeAffinity`). Each one is searched on its own — never the
+  # device-manager labels cluster-wide, which any Pod could carry — and gets a Role and RoleBinding
+  # that let the worker read its Pods. List only namespaces whose Pods you trust to answer for a
+  # node's accelerators. Each one must already exist: a missing namespace fails the install.
+  deviceManagerNamespaces: []
   # -- Extra command-line arguments appended to the worker container args.
   extraArgs: []
   # -- Extra environment variables for the worker, as a name/value map.
@@ -379,6 +421,9 @@ deviceManager:
   # so a manager schedules on any node carrying the matching accelerator.
   tolerations:
     - operator: "Exists"
+  # -- Affinity for the device-manager DaemonSets. `global.platformNodeAffinity` is merged into
+  # it, so the platform requirement holds whatever is set here.
+  affinity: {}
   # -- Extra command-line arguments appended to each device-manager container args.
   extraArgs: []
   # -- Extra environment variables for the device-manager, as a name/value map.
@@ -440,6 +485,9 @@ kueue:
     # the manager keeps admitting workloads wherever the control plane runs.
     tolerations:
       - operator: "Exists"
+    # -- Affinity for the Kueue controller manager. Upstream Kueue renders none; a patch of the
+    # vendored chart adds this key so `global.platformNodeAffinity` can be merged into it.
+    affinity: {}
     manager:
       image:
         # -- Kueue controller manager image repository.

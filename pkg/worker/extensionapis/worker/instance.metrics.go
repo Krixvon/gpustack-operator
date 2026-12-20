@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -27,6 +28,7 @@ import (
 	"gpustack.ai/gpustack/pkg/deviceplugin"
 	"gpustack.ai/gpustack/pkg/extensionapi"
 	"gpustack.ai/gpustack/pkg/kubemetrics"
+	"gpustack.ai/gpustack/pkg/system"
 	"gpustack.ai/gpustack/pkg/utils/ctrlclix"
 	"gpustack.ai/gpustack/pkg/utils/httpx"
 	"gpustack.ai/gpustack/pkg/utils/json"
@@ -86,12 +88,17 @@ type InstanceMetricsHandler struct {
 	// node-wide, so without it a client walking the Instances of one node re-reads the same
 	// payload once per Instance. The zero value reads afresh every request.
 	MaxAge time.Duration
+
+	// DeviceManagerNamespaces are the namespaces searched for a node's device manager pods, in
+	// order. Empty means the system namespace alone.
+	DeviceManagerNamespaces []string
 }
 
 func newInstanceMetricsHandler(parent rest.Scoper, opts extensionapi.SetupOptions) *InstanceMetricsHandler {
 	h := &InstanceMetricsHandler{
-		APIReader: opts.Manager.GetAPIReader(),
-		MaxAge:    kubemetrics.DefaultMaxAge,
+		APIReader:               opts.Manager.GetAPIReader(),
+		MaxAge:                  kubemetrics.DefaultMaxAge,
+		DeviceManagerNamespaces: system.DeviceManagerNamespaces.Get(),
 	}
 
 	// As storage.
@@ -219,8 +226,12 @@ func (h *InstanceMetricsHandler) currentAcceleratorMetrics(
 ) []worker.InstanceAcceleratorMetrics {
 	pods, err := h.listNodeDeviceManagerPods(ctx, nodeName)
 	if err != nil {
+		// A namespace that could not be listed costs only the pods it holds: the pods found in
+		// the others are still served.
 		metricsLogger.Error(err, "listing device manager pods", "node", nodeName)
-		return nil
+		if len(pods) == 0 {
+			return nil
+		}
 	}
 
 	// The chart rolls one device manager DaemonSet per manufacturer and passes
@@ -312,21 +323,43 @@ func selectDeviceManagerPod(pods []core.Pod, manufacturer string) *core.Pod {
 	return nil
 }
 
-// listNodeDeviceManagerPods lists the device manager pods of the given node
-// in the system namespace.
+// listNodeDeviceManagerPods lists the device manager pods of the given node in each of the
+// configured namespaces, in their order, so the pods of an earlier namespace are preferred.
+//
+// Each namespace is listed on its own rather than the device manager label searched cluster-wide:
+// the label is all that marks a device manager, and any tenant able to create a pod can put it on
+// one, which would let that pod answer for the node's accelerators. Only namespaces an
+// administrator named are trusted to hold device managers.
+//
+// A namespace that fails to list is reported in the returned error, and the pods of the others
+// are still returned.
 func (h *InstanceMetricsHandler) listNodeDeviceManagerPods(ctx context.Context, nodeName string) ([]core.Pod, error) {
-	podList := &core.PodList{}
-	err := h.APIReader.List(ctx, podList,
-		ctrlcli.InNamespace(kuberess.SystemNamespaceName),
-		ctrlcli.MatchingLabels{deviceplugin.ComponentLabelKey: deviceplugin.DeviceManagerComponent},
-		ctrlcli.MatchingFieldsSelector{Selector: fields.OneTermEqualSelector("spec.nodeName", nodeName)},
-		ctrlclix.WithoutQuorum,
-		ctrlcli.UnsafeDisableDeepCopy,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list device manager pods on node %s: %w", nodeName, err)
+	namespaces := h.DeviceManagerNamespaces
+	if len(namespaces) == 0 {
+		namespaces = []string{kuberess.SystemNamespaceName}
 	}
-	return podList.Items, nil
+
+	var (
+		pods []core.Pod
+		errs []error
+	)
+	for _, namespace := range namespaces {
+		podList := &core.PodList{}
+		err := h.APIReader.List(ctx, podList,
+			ctrlcli.InNamespace(namespace),
+			ctrlcli.MatchingLabels{deviceplugin.ComponentLabelKey: deviceplugin.DeviceManagerComponent},
+			ctrlcli.MatchingFieldsSelector{Selector: fields.OneTermEqualSelector("spec.nodeName", nodeName)},
+			ctrlclix.WithoutQuorum,
+			ctrlcli.UnsafeDisableDeepCopy,
+		)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("failed to list device manager pods on node %s in namespace %s: %w",
+				nodeName, namespace, err))
+			continue
+		}
+		pods = append(pods, podList.Items...)
+	}
+	return pods, errors.Join(errs...)
 }
 
 // _monitorSnapshotClient is the shared client for device manager readouts: one keep-alive
