@@ -66,17 +66,21 @@ jobs:
         # stage copies) is kept, and the build cache is pruned before the next one.
         run: |
           set -euo pipefail
-          for s in xbuild-ascend-cann-8-910b xbuild-ascend-cann-8-910c xbuild-ascend-cann-9-910b \
-                   xbuild-ascend-cann-9-910c xbuild-ascend-cann-9-950 xbuild-ascend-cann-9-310p \
-                   xbuild-nvidia-cuda-12 xbuild-nvidia-cuda-13; do
+          stages="xbuild-ascend-cann-8-910b xbuild-ascend-cann-8-910c xbuild-ascend-cann-9-910b xbuild-ascend-cann-9-910c xbuild-ascend-cann-9-950 xbuild-ascend-cann-9-310p xbuild-nvidia-cuda-12 xbuild-nvidia-cuda-13"
+          # A copy of the Dockerfile with export-only stages appended (FROM scratch + the
+          # stage's /out). The original stages are untouched; the final image is built from
+          # the unmodified Dockerfile in the next step.
+          cp pack/gpustack-operator/Dockerfile "${RUNNER_TEMP}/Dockerfile.export"
+          for s in $stages; do
+            printf '\nFROM scratch AS export-%s\nCOPY --from=%s /out /out\n' "$s" "$s" >> "${RUNNER_TEMP}/Dockerfile.export"
+          done
+          for s in $stages; do
             echo "::group::stage $s"
-            docker buildx build --platform linux/arm64 --target "$s" \
-              -f pack/gpustack-operator/Dockerfile --provenance=false \
-              --output "type=local,dest=${OUT_DIR}/stage/$s" . 2>&1 | tail -40
-            test -d "${OUT_DIR}/stage/$s/out"
-            mkdir -p "${OUT_DIR}/ctx/$s"
-            mv "${OUT_DIR}/stage/$s/out" "${OUT_DIR}/ctx/$s/out"
-            sudo rm -rf "${OUT_DIR}/stage/$s"
+            docker buildx build --platform linux/arm64 --target "export-$s" \
+              -f "${RUNNER_TEMP}/Dockerfile.export" --provenance=false \
+              --output "type=local,dest=${OUT_DIR}/ctx/$s" . > "${RUNNER_TEMP}/stage.log" 2>&1 || { tail -60 "${RUNNER_TEMP}/stage.log"; exit 1; }
+            tail -5 "${RUNNER_TEMP}/stage.log"
+            test -d "${OUT_DIR}/ctx/$s/out"
             docker buildx prune -af >/dev/null
             du -sh "${OUT_DIR}/ctx/$s/out"; df -h / | tail -1
             echo "::endgroup::"
