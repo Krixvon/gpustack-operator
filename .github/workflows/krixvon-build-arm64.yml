@@ -23,7 +23,7 @@ jobs:
           nproc; free -g
   build:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 150
+    timeout-minutes: 300
     steps:
       - name: Free disk space
         run: |
@@ -46,6 +46,7 @@ jobs:
             echo "OUT_DIR=/home/runner/out" >> "$GITHUB_ENV"
           fi
           sudo mkdir -p /mnt/out && sudo chown -R "$USER" /mnt/out /home/runner/out 2>/dev/null || true
+          sudo chown -R "$USER" "$(dirname "${OUT_DIR:-/home/runner/out}")/out" 2>/dev/null || true
           df -h / /mnt 2>/dev/null || df -h /
           docker info --format '{{.DockerRootDir}}'
       - uses: actions/checkout@v4
@@ -59,17 +60,42 @@ jobs:
           test -z "$(git status --porcelain)"
           uname -m
       - uses: docker/setup-buildx-action@v3
+      - name: Build heavy vendor stages one at a time
+        # All vendor SDK stages together need more disk than the runner has. Each stage is
+        # built alone from the unmodified Dockerfile, only its /out (the only path the final
+        # stage copies) is kept, and the build cache is pruned before the next one.
+        run: |
+          set -euo pipefail
+          for s in xbuild-ascend-cann-8-910b xbuild-ascend-cann-8-910c xbuild-ascend-cann-9-910b \
+                   xbuild-ascend-cann-9-910c xbuild-ascend-cann-9-950 xbuild-ascend-cann-9-310p \
+                   xbuild-nvidia-cuda-12 xbuild-nvidia-cuda-13; do
+            echo "::group::stage $s"
+            docker buildx build --platform linux/arm64 --target "$s" \
+              -f pack/gpustack-operator/Dockerfile --provenance=false \
+              --output "type=local,dest=${OUT_DIR}/stage/$s" . 2>&1 | tail -40
+            test -d "${OUT_DIR}/stage/$s/out"
+            mkdir -p "${OUT_DIR}/ctx/$s"
+            mv "${OUT_DIR}/stage/$s/out" "${OUT_DIR}/ctx/$s/out"
+            sudo rm -rf "${OUT_DIR}/stage/$s"
+            docker buildx prune -af >/dev/null
+            du -sh "${OUT_DIR}/ctx/$s/out"; df -h / | tail -1
+            echo "::endgroup::"
+          done
       - name: Build
         run: |
+          set -euo pipefail
+          ctx=()
+          for d in "${OUT_DIR}"/ctx/*; do ctx+=(--build-context "$(basename "$d")=$d"); done
           docker buildx build --platform linux/arm64 --target gpustack \
-            -f pack/gpustack-operator/Dockerfile \
+            -f pack/gpustack-operator/Dockerfile "${ctx[@]}" \
             --build-arg "GPUSTACK_GIT_COMMIT=${SOURCE_COMMIT}" \
             --build-arg "GPUSTACK_GIT_VERSION=" \
             --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
             --label "org.opencontainers.image.source=https://github.com/Krixvon/gpustack-operator" \
             --label "org.opencontainers.image.version=dev" \
             --provenance=false \
-            --output "type=oci,dest=${OUT_DIR}/gpustack-operator-arm64.oci.tar,name=${IMAGE_NAME}" .
+            --output "type=oci,dest=${OUT_DIR}/gpustack-operator-arm64.oci.tar,name=${IMAGE_NAME}" . 2>&1 | grep -vE "Failed to persist facts" | tail -400
+          df -h / | tail -1
       - name: Describe
         run: |
           cd "${OUT_DIR}"
