@@ -1,0 +1,78 @@
+# Temporary: builds the linux/arm64 image of pack/gpustack-operator from the commit the
+# staging cluster runs (765264722d05) on a native arm64 runner and uploads it as an OCI
+# archive artifact. No registry push, no secrets. Owner decision 2026-12-22
+# (Krixvon/gpu-cloud#783). Delete this branch after the artifact is downloaded.
+name: krixvon-build-arm64
+on:
+  push:
+    branches:
+      - "krixvon/build-arm64-*"
+permissions:
+  contents: read
+env:
+  SOURCE_COMMIT: 765264722d05a3a6861fff700a7aa1cdd0a9c017
+  IMAGE_NAME: krixvon.local/gpustack-operator:765264722d05-arm64
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          docker system prune -af >/dev/null 2>&1 || true
+          sudo mkdir -p /mnt/out && sudo chown "$USER" /mnt/out
+          df -h / /mnt
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          fetch-depth: 1
+          lfs: true
+      - name: Verify source
+        run: |
+          test "$(git rev-parse HEAD)" = "${SOURCE_COMMIT}"
+          test -z "$(git status --porcelain)"
+          uname -m
+      - uses: docker/setup-buildx-action@v3
+      - name: Build
+        run: |
+          docker buildx build --platform linux/arm64 --target gpustack \
+            -f pack/gpustack-operator/Dockerfile \
+            --build-arg "GPUSTACK_GIT_COMMIT=${SOURCE_COMMIT}" \
+            --build-arg "GPUSTACK_GIT_VERSION=" \
+            --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
+            --label "org.opencontainers.image.source=https://github.com/Krixvon/gpustack-operator" \
+            --label "org.opencontainers.image.version=dev" \
+            --provenance=false \
+            --output "type=oci,dest=/mnt/out/gpustack-operator-arm64.oci.tar,name=${IMAGE_NAME}" .
+      - name: Describe
+        run: |
+          cd /mnt/out
+          sha256sum gpustack-operator-arm64.oci.tar | tee gpustack-operator-arm64.oci.tar.sha256
+          ls -la gpustack-operator-arm64.oci.tar
+          python3 - <<'PY'
+          import json, tarfile
+          t = tarfile.open("/mnt/out/gpustack-operator-arm64.oci.tar")
+          def blob(d):
+              return json.load(t.extractfile("blobs/sha256/" + d.split(":")[1]))
+          idx = json.load(t.extractfile("index.json"))
+          for m in idx["manifests"]:
+              print("index entry:", m["digest"], m.get("mediaType"), m.get("annotations"))
+              doc = blob(m["digest"])
+              mans = doc.get("manifests") or [dict(digest=m["digest"])]
+              for e in mans:
+                  man = blob(e["digest"])
+                  cfg = blob(man["config"]["digest"])
+                  print("manifest:", e["digest"], e.get("platform"), "config:", man["config"]["digest"])
+                  print("arch:", cfg.get("architecture"), "os:", cfg.get("os"))
+                  print("labels:", {k: v for k, v in (cfg["config"].get("Labels") or {}).items() if k.startswith("org.opencontainers.image.")})
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpustack-operator-arm64-765264722d05
+          path: |
+            /mnt/out/gpustack-operator-arm64.oci.tar
+            /mnt/out/gpustack-operator-arm64.oci.tar.sha256
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
